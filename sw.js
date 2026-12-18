@@ -1,5 +1,5 @@
 // Network first so updates arrive immediately; cached copy keeps the app working offline (e.g. in a gym basement).
-const CACHE = 'trainer-v6';
+const CACHE = 'trainer-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/store.js', 'js/game.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
