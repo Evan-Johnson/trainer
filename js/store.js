@@ -43,6 +43,17 @@ export function defaults() {
     meals: [], // {id,date,ts,name,kcal,p,c,f,src}
     weights: [], // {date,w}
     recovery: [], // {id,date,type:'sauna'|'plunge',min}
+    chores: [ // house duties. every: 'day' or 'week' (once per week)
+      { id: 'bed', name: 'Make the bed', xp: 10, every: 'day' },
+      { id: 'dishes', name: 'Do the dishes', xp: 20, every: 'day' },
+      { id: 'counters', name: 'Wipe the kitchen counters', xp: 10, every: 'day' },
+      { id: 'tidy', name: '10-minute tidy', xp: 10, every: 'day' },
+      { id: 'laundry', name: 'Laundry', xp: 30, every: 'week' },
+      { id: 'vacuum', name: 'Vacuum', xp: 30, every: 'week' },
+      { id: 'bathroom', name: 'Clean the bathroom', xp: 30, every: 'week' },
+      { id: 'trash', name: 'Trash and recycling out', xp: 20, every: 'week' },
+    ],
+    choreLog: [], // {date,id,name,xp}
     best: {}, // exercise key -> {score,w,r,date,sid}
     prs: [], // {date,name,w,r}
     xp: [], // ledger: {ts,date,amt,why,key}

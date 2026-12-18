@@ -1,5 +1,5 @@
 import { load, save, defaults, uid, today, addDays, weekStart, prettyDate, normalizeProgram, extractJson, parseFood } from './store.js';
-import { levelInfo, totalXp, xpOn, grant, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
+import { levelInfo, totalXp, xpOn, grant, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
 
 let S = load();
 let tab = 'home';
@@ -9,7 +9,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.5';
+const VERSION = '1.6';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
@@ -120,6 +120,9 @@ function vHome() {
   <section class="card"><div class="row between"><h2>Recovery</h2><span class="muted small">days this week</span></div>
     <div class="grid2">${Object.entries(REC).map(([k, r]) => { const t = recToday(k), goal = Math.round(+S.settings[k]) || 0, n = recDays(S, k, Array.from({ length: 7 }, (_, i) => addDays(weekStart(), i)));
       return `<button class="btn rec ${t ? 'primary' : 'ghost'}" data-a="rec" data-k="${k}"><span>${r.icon} ${r.label}</span><span class="small">${n}${goal ? ' / ' + goal : ''} · ${t ? `${t.min} min today` : 'tap to log'}</span></button>`; }).join('')}</div></section>
+  ${S.chores.length ? (() => { const dc = dailyChores(S), n = choresDoneOn(S, today()), wk = weeklyChores(S), wn = wk.filter((c) => choreDone(S, c)).length;
+    return `<section class="card" data-a="tab" data-t="duties"><div class="row between"><h2>House duties</h2><span class="muted small">${dc.length ? `${n} / ${dc.length} today` : ''}${dc.length && wk.length ? ' · ' : ''}${wk.length ? `${wn} / ${wk.length} this week` : ''}</span></div>
+    ${dc.length ? bar(n, dc.length) : bar(wn, wk.length)}<div class="muted small">${choresClear(S) ? 'Inspection passed for today.' : 'Tap to tick off chores for XP.'}</div></section>`; })() : ''}
   <section class="card"><h2>Daily orders</h2>${questList(dailyQuests(S))}<div class="muted small">Finish all three for a +50 XP bonus.</div></section>
   <section class="card"><h2>Weekly missions</h2>${questList(weeklyChallenges(S), true)}</section>`;
 }
@@ -184,6 +187,27 @@ function vFood() {
   <section class="card"><h2>Logged</h2>${meals.length ? meals.map((m) => `<div class="hist"><div><b>${esc(m.name)}</b>
     <div class="muted small">P ${m.p} · C ${m.c} · F ${m.f}</div></div><div class="row gap"><b>${fmt(m.kcal)}</b>
     <button class="btn ghost small" data-a="delmeal" data-id="${m.id}" aria-label="Delete ${esc(m.name)}">✕</button></div></div>`).join('') : '<p class="muted">Nothing logged for this day.</p>'}</section>`;
+}
+
+function choreRows(list) {
+  return list.map((c) => { const done = choreDone(S, c);
+    return `<div class="chore ${done ? 'done' : ''}" data-a="chore" data-id="${c.id}"><button class="tick" aria-label="Mark ${esc(c.name)} done" aria-pressed="${done}">✓</button>
+      <div class="ch-t">${esc(c.name)}</div><div class="q-xp">+${c.xp}</div>
+      <button class="btn ghost small" data-a="editchore" data-id="${c.id}" aria-label="Edit ${esc(c.name)}">✎</button></div>`; }).join('');
+}
+
+function vDuties() {
+  const d = today(), dc = dailyChores(S), wk = weeklyChores(S), n = choresDoneOn(S, d);
+  const earned = S.xp.filter((x) => x.date === d && /^ch(ore|all):/.test(x.key)).reduce((a, x) => a + x.amt, 0);
+  return `
+  <header class="row between pad"><div><div class="muted small">Barracks</div><h1>Duties</h1></div><div class="streak">+${earned} <span class="small muted">XP today</span></div></header>
+  <section class="card"><div class="row between"><h2>Daily</h2><span class="muted small">${n} / ${dc.length} done</span></div>
+    ${dc.length ? `${bar(n, dc.length)}${choreRows(dc)}<div class="muted small ch-note">${choresClear(S, d) ? 'Inspection passed. +30 XP bonus earned.' : 'Clear them all for a +30 XP inspection bonus.'}</div>` : '<p class="muted">No daily duties yet.</p>'}</section>
+  <section class="card"><div class="row between"><h2>Weekly</h2><span class="muted small">once each, resets Monday</span></div>
+    ${wk.length ? choreRows(wk) : '<p class="muted">No weekly duties yet.</p>'}</section>
+  <div class="pad"><button class="btn ghost" data-a="addchore">+ Add duty</button></div>
+  ${dc.length ? `<section class="card"><div class="row between"><h2>This week</h2><span class="muted small">daily duties done</span></div>
+    <div class="week7">${weekDays().map((x) => `<div class="${choresClear(S, x) ? 'clear' : ''} ${x === d ? 'now' : ''} ${x > d ? 'future' : ''}"><span>${new Date(x + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'narrow' })}</span><b>${x > d ? '·' : choresDoneOn(S, x)}</b></div>`).join('')}</div></section>` : ''}`;
 }
 
 function vProgress() {
@@ -280,6 +304,12 @@ function vSheet() {
     const r = REC[sh.k], t = recToday(sh.k);
     body = `<h2>${r.icon} ${r.label}</h2><label class="field"><span>Minutes</span><input type="number" inputmode="decimal" step="any" id="recMin" value="${t ? t.min : r.min}"></label>
       <div class="row gap"><button class="btn primary grow" data-a="saveRec">${t ? 'Update' : 'Log session'}</button>${t ? '<button class="btn ghost danger" data-a="rmRec">Remove</button>' : ''}</div>`;
+  } else if (sh.type === 'chore') {
+    const c = sh.c, opt = (v, label, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
+    body = `<h2>${c.id ? 'Edit duty' : 'New duty'}</h2><label class="field"><span>Chore</span><input type="text" id="chName" value="${esc(c.name)}" placeholder="e.g. Water the plants"></label>
+      <div class="grid2"><label class="field"><span>Effort</span><select id="chXp">${opt(10, 'Quick · 10 XP', c.xp)}${opt(20, 'Standard · 20 XP', c.xp)}${opt(30, 'Big job · 30 XP', c.xp)}</select></label>
+        <label class="field"><span>Repeats</span><select id="chEvery">${opt('day', 'Every day', c.every)}${opt('week', 'Once a week', c.every)}</select></label></div>
+      <div class="row gap"><button class="btn primary grow" data-a="saveChore">Save</button>${c.id ? '<button class="btn ghost danger" data-a="rmChore">Delete</button>' : ''}</div>`;
   } else if (sh.type === 'addex') {
     body = `<h2>Add exercise</h2><label class="field"><span>Name</span><input type="text" id="newEx" placeholder="e.g. Face Pull"></label><button class="btn primary" data-a="saveAddex">Add</button>`;
   } else if (sh.type === 'summary') {
@@ -293,16 +323,17 @@ function vSheet() {
   return `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" data-a="close" aria-label="Close">✕</button>${body}</div>`;
 }
 
-// Tab icons, drawn for this app: the wall and its gate, crossed blades, a steaming potato, rank chevrons, a key.
+// Tab icons, drawn for this app: the wall and its gate, crossed blades, a steaming potato, a broom, rank chevrons, a key.
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const TABS = [
   ['home', svg('<path d="M3 21V9h3V6h3v3h6V6h3v3h3v12Z"/><path d="M10 21v-5a2 2 0 0 1 4 0v5"/>'), 'Home'],
   ['train', svg('<path d="M5 3l11.5 14M19 3L7.5 17"/><path d="M13.5 18.5l5-4M10.5 18.5l-5-4"/><path d="M16.5 17l2.5 3.5M7.5 17L5 20.5"/>'), 'Train'],
   ['food', svg('<ellipse cx="12" cy="15.5" rx="7.5" ry="5" transform="rotate(-12 12 15.5)"/><path d="M9 15h.01M13 17.5h.01M14.5 13.5h.01"/><path d="M9 3.5c1 1-1 2 0 3.5M13.5 2.5c1 1-1 2 0 3.5"/>'), 'Food'],
+  ['duties', svg('<path d="M20.5 3.5L12 12"/><path d="M9.5 9.5l5 5-6.5 6.5H3v-5Z"/><path d="M6.5 15.5v5.5M10 14v5"/>'), 'Duties'],
   ['progress', svg('<path d="M5 9.5l7-5 7 5M5 14.5l7-5 7 5M5 19.5l7-5 7 5"/>'), 'Progress'],
   ['settings', svg('<circle cx="7.5" cy="7.5" r="4"/><path d="M10.5 10.5L20 20M15 15l2.5-2.5M18 18l2.5-2.5"/>'), 'Settings'],
 ];
-const VIEWS = { home: vHome, train: vTrain, food: vFood, progress: vProgress, settings: vSettings };
+const VIEWS = { home: vHome, train: vTrain, food: vFood, duties: vDuties, progress: vProgress, settings: vSettings };
 
 function draw() {
   const y = window.scrollY;
@@ -369,6 +400,8 @@ function summaryMd() {
   L.push('', '## Personal records', ...S.prs.filter((p) => p.date >= from).map((p) => `- ${p.date} ${p.name}: ${p.w}x${p.r}`));
   L.push('', '## Bodyweight', ...S.weights.filter((w) => w.date >= from).sort((a, b) => a.date.localeCompare(b.date)).map((w) => `- ${w.date}: ${w.w}`));
   L.push('', '## Sauna and cold plunge', ...S.recovery.filter((r) => r.date >= from).sort((a, b) => a.date.localeCompare(b.date)).map((r) => `- ${r.date}: ${REC[r.type].label}, ${r.min} min`));
+  L.push('', '## House duties');
+  for (let d = from; d <= today(); d = addDays(d, 1)) { const done = S.choreLog.filter((l) => l.date === d); if (done.length) L.push(`- ${d}: ${done.map((l) => l.name).join(', ')}`); }
   L.push('', '## Nutrition by day (kcal / protein / carbs / fat)');
   for (let d = from; d <= today(); d = addDays(d, 1)) { const t = totals(S, d); if (t.kcal) L.push(`- ${d}: ${t.kcal} / ${t.p} / ${t.c} / ${t.f}`); }
   return L.join('\n');
@@ -489,6 +522,33 @@ const A = {
     closeSheet(); commit();
   },
   rmRec() { const k = ui.sheet.k; S.recovery = S.recovery.filter((r) => !(r.type === k && r.date === today())); closeSheet(); commit(); },
+
+  // house duties
+  chore({ id }) {
+    const c = S.chores.find((x) => x.id === id), d = today();
+    if (!c) return;
+    if (choreDone(S, c, d)) { // untick: take the entry and its XP back
+      const wk = c.every === 'week';
+      S.choreLog = S.choreLog.filter((l) => !(l.id === id && (wk ? weekStart(l.date) === weekStart(d) : l.date === d)));
+      S.xp = S.xp.filter((x) => x.key !== choreKey(c, d));
+    } else {
+      S.choreLog.push({ date: d, id, name: c.name, xp: c.xp });
+      grant(S, choreKey(c, d), c.xp, `Duty done: ${c.name}`);
+      navigator.vibrate?.(30);
+    }
+    commit();
+  },
+  addchore() { ui.sheet = { type: 'chore', c: { name: '', xp: 10, every: 'day' } }; draw(); $('#chName')?.focus(); },
+  editchore({ id }) { const c = S.chores.find((x) => x.id === id); if (c) { ui.sheet = { type: 'chore', c: { ...c } }; draw(); } },
+  saveChore() {
+    const name = $('#chName').value.trim();
+    if (!name) return toast('Give the duty a name');
+    const c = { id: ui.sheet.c.id || uid(), name, xp: +$('#chXp').value || 10, every: $('#chEvery').value === 'week' ? 'week' : 'day' };
+    const i = S.chores.findIndex((x) => x.id === c.id);
+    if (i >= 0) S.chores[i] = c; else S.chores.push(c);
+    closeSheet(); commit();
+  },
+  rmChore() { const id = ui.sheet.c.id; S.chores = S.chores.filter((x) => x.id !== id); closeSheet(); commit(); },
 
   // progress
   weigh() {

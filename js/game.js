@@ -47,7 +47,17 @@ export function streak(s) {
 // Number of distinct days with a sauna or cold plunge session, optionally limited to given days.
 export const recDays = (s, type, days) => new Set(s.recovery.filter((r) => r.type === type && (!days || days.includes(r.date))).map((r) => r.date)).size;
 
-function weekDays(ws) { return Array.from({ length: 7 }, (_, i) => addDays(ws, i)); }
+export function weekDays(ws = weekStart()) { return Array.from({ length: 7 }, (_, i) => addDays(ws, i)); }
+
+// ---- house duties ----
+const weekly = (c) => c.every === 'week';
+export const choreDone = (s, c, d = today()) => s.choreLog.some((l) => l.id === c.id && (weekly(c) ? weekStart(l.date) === weekStart(d) : l.date === d));
+export const choreKey = (c, d = today()) => `chore:${weekly(c) ? weekStart(d) : d}:${c.id}`;
+export const dailyChores = (s) => s.chores.filter((c) => !weekly(c));
+export const weeklyChores = (s) => s.chores.filter(weekly);
+export const choresDoneOn = (s, d) => dailyChores(s).filter((c) => choreDone(s, c, d)).length;
+// True when every daily duty was done on that day.
+export const choresClear = (s, d = today()) => { const n = dailyChores(s).length; return n > 0 && choresDoneOn(s, d) === n; };
 
 // ---- daily quests ----
 const QUESTS = {
@@ -81,6 +91,7 @@ export function weeklyChallenges(s, ws = weekStart()) {
   ];
   const sg = Math.round(+s.settings.sauna) || 0, pg = Math.round(+s.settings.plunge) || 0;
   if (sg > 0) defs.push({ id: 'sauna', t: `Sauna on ${sg} day${sg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'sauna', days), goal: sg });
+  if (dailyChores(s).length) defs.push({ id: 'ch5', t: 'Clear every daily duty on 5 days', xp: 150, cur: days.filter((d) => choresClear(s, d)).length, goal: 5 });
   if (pg > 0) defs.push({ id: 'plunge', t: `Cold plunge on ${pg} day${pg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'plunge', days), goal: pg });
   return defs.map((c) => ({ ...c, key: `w:${ws}:${c.id}`, done: hasKey(s, `w:${ws}:${c.id}`) || c.cur >= c.goal }));
 }
@@ -107,6 +118,9 @@ export const ACHIEVEMENTS = [
   { id: 'cp10', icon: '❄️', t: 'Frozen Resolve', d: 'Cold plunge on 10 days', test: (s) => recDays(s, 'plunge') >= 10 },
   { id: 'cp50', icon: '💎', t: 'Crystal Hardened', d: 'Cold plunge on 50 days', test: (s) => recDays(s, 'plunge') >= 50 },
   { id: 'fi', icon: '☯️', t: 'Fire and Ice', d: 'Sauna and cold plunge on the same day', test: (s) => s.recovery.some((a) => a.type === 'sauna' && s.recovery.some((b) => b.type === 'plunge' && b.date === a.date)) },
+  { id: 'ch1', icon: '🧹', t: 'Barracks Duty', d: 'Complete your first house duty', test: (s) => s.choreLog.length >= 1 },
+  { id: 'ch50', icon: '🧽', t: 'Spotless', d: 'Complete 50 house duties', test: (s) => s.choreLog.length >= 50 },
+  { id: 'ch7', icon: '🎖️', t: 'Inspection Ready', d: 'Clear every daily duty 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!choresClear(s, addDays(today(), -i))) return false; return true; } },
   { id: 'l10', icon: '🗡️', t: 'Elite Squad', d: 'Reach the Elite Squad (level 30)', test: (s) => levelInfo(totalXp(s)).lvl >= 30 },
 ];
 
@@ -116,6 +130,7 @@ export function evaluate(s) {
   const qs = dailyQuests(s, d);
   for (const q of qs) if (q.cur >= q.goal) grant(s, q.key, q.xp, `Order: ${q.t}`);
   if (qs.every((q) => hasKey(s, q.key))) grant(s, `qall:${d}`, 50, 'All daily orders complete');
+  if (choresClear(s, d)) grant(s, `chall:${d}`, 30, 'Inspection passed: all daily duties done');
   for (const c of weeklyChallenges(s)) if (c.cur >= c.goal) grant(s, c.key, c.xp, `Mission: ${c.t}`);
   for (const a of ACHIEVEMENTS) {
     if (!s.ach[a.id] && a.test(s)) {
