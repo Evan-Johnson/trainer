@@ -27,7 +27,7 @@ export function defaults() {
     v: 1,
     sample: true, // true until a real program is imported or edited
     profile: { name: 'Evan', units: 'lb' },
-    settings: { rest: 90 },
+    settings: { rest: 90, sauna: 3, plunge: 3 }, // sauna/plunge: weekly goal in days
     targets: { kcal: 2400, protein: 180, carbs: 240, fat: 75 },
     program: {
       name: 'Sample Upper / Lower',
@@ -42,6 +42,7 @@ export function defaults() {
     active: null, // id of the session in progress
     meals: [], // {id,date,ts,name,kcal,p,c,f,src}
     weights: [], // {date,w}
+    recovery: [], // {id,date,type:'sauna'|'plunge',min}
     best: {}, // exercise key -> {score,w,r,date,sid}
     prs: [], // {date,name,w,r}
     xp: [], // ledger: {ts,date,amt,why,key}

@@ -35,7 +35,7 @@ export const finished = (s) => s.sessions.filter((x) => x.end);
 export const doneSets = (ses) => ses.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);
 export const volume = (ses) => ses.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).reduce((b, x) => b + (x.w || 0) * (x.r || 0), 0), 0);
 const setsOn = (s, d) => s.sessions.filter((x) => x.date === d).reduce((a, x) => a + doneSets(x), 0);
-const dayActive = (s, d) => s.sessions.some((x) => x.date === d && doneSets(x)) || s.meals.some((m) => m.date === d) || s.weights.some((w) => w.date === d);
+const dayActive = (s, d) => s.sessions.some((x) => x.date === d && doneSets(x)) || s.meals.some((m) => m.date === d) || s.weights.some((w) => w.date === d) || s.recovery.some((r) => r.date === d);
 
 export function streak(s) {
   let d = today(), n = 0;
@@ -43,6 +43,9 @@ export function streak(s) {
   while (dayActive(s, d)) { n++; d = addDays(d, -1); }
   return n;
 }
+
+// Number of distinct days with a sauna or cold plunge session, optionally limited to given days.
+export const recDays = (s, type, days) => new Set(s.recovery.filter((r) => r.type === type && (!days || days.includes(r.date))).map((r) => r.date)).size;
 
 function weekDays(ws) { return Array.from({ length: 7 }, (_, i) => addDays(ws, i)); }
 
@@ -76,6 +79,9 @@ export function weeklyChallenges(s, ws = weekStart()) {
     { id: 'pr', t: 'Slay a titan (set a PR)', xp: 150, cur: s.prs.filter((p) => days.includes(p.date)).length, goal: 1 },
     { id: 'log6', t: 'Log food on 6 days', xp: 150, cur: days.filter((d) => mealsOn(s, d).length).length, goal: 6 },
   ];
+  const sg = Math.round(+s.settings.sauna) || 0, pg = Math.round(+s.settings.plunge) || 0;
+  if (sg > 0) defs.push({ id: 'sauna', t: `Sauna on ${sg} day${sg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'sauna', days), goal: sg });
+  if (pg > 0) defs.push({ id: 'plunge', t: `Cold plunge on ${pg} day${pg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'plunge', days), goal: pg });
   return defs.map((c) => ({ ...c, key: `w:${ws}:${c.id}`, done: hasKey(s, `w:${ws}:${c.id}`) || c.cur >= c.goal }));
 }
 
@@ -94,6 +100,13 @@ export const ACHIEVEMENTS = [
   { id: 'v1m', icon: '🏔️', t: 'Gate Sealer', d: 'Lift 1,000,000 total', test: (s) => totalVolume(s) >= 1e6 },
   { id: 'm50', icon: '🍽️', t: 'Rations Officer', d: 'Log 50 meals', test: (s) => s.meals.length >= 50 },
   { id: 'p7', icon: '🥩', t: 'Well Supplied', d: 'Hit protein 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (totals(s, addDays(today(), -i)).p < s.targets.protein) return false; return true; } },
+  { id: 'sa1', icon: '♨️', t: 'First Steam', d: 'Log your first sauna', test: (s) => recDays(s, 'sauna') >= 1 },
+  { id: 'sa10', icon: '🔥', t: 'Furnace Veteran', d: 'Sauna on 10 days', test: (s) => recDays(s, 'sauna') >= 10 },
+  { id: 'sa50', icon: '🌡️', t: 'Forged in Heat', d: 'Sauna on 50 days', test: (s) => recDays(s, 'sauna') >= 50 },
+  { id: 'cp1', icon: '🧊', t: 'Ice Breaker', d: 'Log your first cold plunge', test: (s) => recDays(s, 'plunge') >= 1 },
+  { id: 'cp10', icon: '❄️', t: 'Frozen Resolve', d: 'Cold plunge on 10 days', test: (s) => recDays(s, 'plunge') >= 10 },
+  { id: 'cp50', icon: '💎', t: 'Crystal Hardened', d: 'Cold plunge on 50 days', test: (s) => recDays(s, 'plunge') >= 50 },
+  { id: 'fi', icon: '☯️', t: 'Fire and Ice', d: 'Sauna and cold plunge on the same day', test: (s) => s.recovery.some((a) => a.type === 'sauna' && s.recovery.some((b) => b.type === 'plunge' && b.date === a.date)) },
   { id: 'l10', icon: '🗡️', t: 'Elite Squad', d: 'Reach the Elite Squad (level 30)', test: (s) => levelInfo(totalXp(s)).lvl >= 30 },
 ];
 

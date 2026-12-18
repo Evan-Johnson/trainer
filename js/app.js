@@ -1,5 +1,5 @@
-import { load, save, defaults, uid, today, addDays, prettyDate, normalizeProgram, extractJson, parseFood } from './store.js';
-import { levelInfo, totalXp, xpOn, grant, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
+import { load, save, defaults, uid, today, addDays, weekStart, prettyDate, normalizeProgram, extractJson, parseFood } from './store.js';
+import { levelInfo, totalXp, xpOn, grant, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
 
 let S = load();
 let tab = 'home';
@@ -17,6 +17,8 @@ const PROGRAM_PROMPT = 'Write out my current training program with my current wo
 // ---------- helpers ----------
 const activeSession = () => S.sessions.find((x) => x.id === S.active) || null;
 const exKey = (n) => n.toLowerCase().trim();
+const REC = { sauna: { icon: '♨️', label: 'Sauna', min: 15 }, plunge: { icon: '🧊', label: 'Cold plunge', min: 3 } };
+const recToday = (k) => S.recovery.find((r) => r.type === k && r.date === today());
 
 function nextDay() {
   const days = S.program.days;
@@ -114,6 +116,9 @@ function vHome() {
       <div><span class="small muted">Fat</span>${bar(t.f, tg.fat, 'f')}<span class="small">${fmt(t.f)} / ${tg.fat}g</span></div>
     </div>
   </section>
+  <section class="card"><div class="row between"><h2>Recovery</h2><span class="muted small">days this week</span></div>
+    <div class="grid2">${Object.entries(REC).map(([k, r]) => { const t = recToday(k), goal = Math.round(+S.settings[k]) || 0, n = recDays(S, k, Array.from({ length: 7 }, (_, i) => addDays(weekStart(), i)));
+      return `<button class="btn rec ${t ? 'primary' : 'ghost'}" data-a="rec" data-k="${k}"><span>${r.icon} ${r.label}</span><span class="small">${n}${goal ? ' / ' + goal : ''} · ${t ? `${t.min} min today` : 'tap to log'}</span></button>`; }).join('')}</div></section>
   <section class="card"><h2>Daily orders</h2>${questList(dailyQuests(S))}<div class="muted small">Finish all three for a +50 XP bonus.</div></section>
   <section class="card"><h2>Weekly missions</h2>${questList(weeklyChallenges(S), true)}</section>`;
 }
@@ -220,6 +225,7 @@ function vSettings() {
     <p class="muted small">Optional: add this rule to your Claude project's instructions so any food photo you send there comes back ready to paste.</p>
     <button class="btn ghost" data-a="copy" data-k="rule">Copy project rule</button></section>
   <section class="card"><h2>Daily targets</h2><div class="grid2">${f('Calories', 'targets.kcal', tg.kcal)}${f('Protein (g)', 'targets.protein', tg.protein)}${f('Carbs (g)', 'targets.carbs', tg.carbs)}${f('Fat (g)', 'targets.fat', tg.fat)}</div></section>
+  <section class="card"><h2>Weekly recovery goals</h2><p class="muted small">Days per week. Set to 0 to turn a goal off.</p><div class="grid2">${f('Sauna days', 'settings.sauna', S.settings.sauna)}${f('Cold plunge days', 'settings.plunge', S.settings.plunge)}</div></section>
   <section class="card"><h2>Profile</h2><div class="grid2">${f('Name', 'profile.name', S.profile.name, 'text')}${f('Rest timer (sec)', 'settings.rest', S.settings.rest)}</div>
     <label class="field"><span>Units</span><select data-bind="profile.units"><option ${U() === 'lb' ? 'selected' : ''}>lb</option><option ${U() === 'kg' ? 'selected' : ''}>kg</option></select></label></section>
   <section class="card"><h2>Backup and review</h2>
@@ -268,6 +274,10 @@ function vSheet() {
         <input type="number" inputmode="decimal" step="any" data-ef="weight" value="${e.weight}" aria-label="Weight"><button class="btn ghost small" data-a="edRm" data-n="${i}" aria-label="Remove ${esc(e.name)}">✕</button></div>`).join('')}
       <button class="btn ghost" data-a="edAdd">+ Exercise</button>
       <div class="row gap"><button class="btn primary grow" data-a="edSave">Save</button><button class="btn ghost danger" data-a="edDelDay">Delete day</button></div>`;
+  } else if (sh.type === 'rec') {
+    const r = REC[sh.k], t = recToday(sh.k);
+    body = `<h2>${r.icon} ${r.label}</h2><label class="field"><span>Minutes</span><input type="number" inputmode="decimal" step="any" id="recMin" value="${t ? t.min : r.min}"></label>
+      <div class="row gap"><button class="btn primary grow" data-a="saveRec">${t ? 'Update' : 'Log session'}</button>${t ? '<button class="btn ghost danger" data-a="rmRec">Remove</button>' : ''}</div>`;
   } else if (sh.type === 'addex') {
     body = `<h2>Add exercise</h2><label class="field"><span>Name</span><input type="text" id="newEx" placeholder="e.g. Face Pull"></label><button class="btn primary" data-a="saveAddex">Add</button>`;
   } else if (sh.type === 'summary') {
@@ -281,7 +291,15 @@ function vSheet() {
   return `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" data-a="close" aria-label="Close">✕</button>${body}</div>`;
 }
 
-const TABS = [['home', '🏠', 'Home'], ['train', '🏋️', 'Train'], ['food', '🍽️', 'Food'], ['progress', '📈', 'Progress'], ['settings', '⚙️', 'Settings']];
+// Tab icons, drawn for this app: the wall and its gate, crossed blades, a steaming potato, rank chevrons, a key.
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const TABS = [
+  ['home', svg('<path d="M3 21V9h3V6h3v3h6V6h3v3h3v12Z"/><path d="M10 21v-5a2 2 0 0 1 4 0v5"/>'), 'Home'],
+  ['train', svg('<path d="M5 3l11.5 14M19 3L7.5 17"/><path d="M13.5 18.5l5-4M10.5 18.5l-5-4"/><path d="M16.5 17l2.5 3.5M7.5 17L5 20.5"/>'), 'Train'],
+  ['food', svg('<ellipse cx="12" cy="15.5" rx="7.5" ry="5" transform="rotate(-12 12 15.5)"/><path d="M9 15h.01M13 17.5h.01M14.5 13.5h.01"/><path d="M9 3.5c1 1-1 2 0 3.5M13.5 2.5c1 1-1 2 0 3.5"/>'), 'Food'],
+  ['progress', svg('<path d="M5 9.5l7-5 7 5M5 14.5l7-5 7 5M5 19.5l7-5 7 5"/>'), 'Progress'],
+  ['settings', svg('<circle cx="7.5" cy="7.5" r="4"/><path d="M10.5 10.5L20 20M15 15l2.5-2.5M18 18l2.5-2.5"/>'), 'Settings'],
+];
 const VIEWS = { home: vHome, train: vTrain, food: vFood, progress: vProgress, settings: vSettings };
 
 function draw() {
@@ -348,6 +366,7 @@ function summaryMd() {
   }
   L.push('', '## Personal records', ...S.prs.filter((p) => p.date >= from).map((p) => `- ${p.date} ${p.name}: ${p.w}x${p.r}`));
   L.push('', '## Bodyweight', ...S.weights.filter((w) => w.date >= from).sort((a, b) => a.date.localeCompare(b.date)).map((w) => `- ${w.date}: ${w.w}`));
+  L.push('', '## Sauna and cold plunge', ...S.recovery.filter((r) => r.date >= from).sort((a, b) => a.date.localeCompare(b.date)).map((r) => `- ${r.date}: ${REC[r.type].label}, ${r.min} min`));
   L.push('', '## Nutrition by day (kcal / protein / carbs / fat)');
   for (let d = from; d <= today(); d = addDays(d, 1)) { const t = totals(S, d); if (t.kcal) L.push(`- ${d}: ${t.kcal} / ${t.p} / ${t.c} / ${t.f}`); }
   return L.join('\n');
@@ -458,6 +477,16 @@ const A = {
   saveManual() { const m = readMeal(); if (!(m.kcal || m.p || m.c || m.f)) return toast('Enter calories or macros'); addMeal(m, 'manual'); closeSheet(); commit(); },
   again({ id }) { const m = S.meals.find((x) => x.id === id); if (m) { addMeal(m, 'repeat'); commit(); toast(`Added ${m.name}`); } },
   delmeal({ id }) { S.meals = S.meals.filter((x) => x.id !== id); commit(); },
+
+  // recovery
+  rec({ k }) { ui.sheet = { type: 'rec', k }; draw(); },
+  saveRec() {
+    const k = ui.sheet.k, min = Math.max(0, parseFloat($('#recMin').value) || 0), t = recToday(k);
+    if (t) t.min = min; else S.recovery.push({ id: uid(), date: today(), type: k, min });
+    grant(S, `rec:${today()}:${k}`, 20, `${REC[k].label} session`);
+    closeSheet(); commit();
+  },
+  rmRec() { const k = ui.sheet.k; S.recovery = S.recovery.filter((r) => !(r.type === k && r.date === today())); closeSheet(); commit(); },
 
   // progress
   weigh() {
