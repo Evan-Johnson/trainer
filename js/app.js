@@ -9,6 +9,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
+const VERSION = '1.2';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
@@ -232,7 +233,8 @@ function vSettings() {
     <p class="muted small">Your data lives only on this phone. Export a backup regularly; the summary is written for uploading to your Claude project.</p>
     <div class="col gap"><button class="btn ghost" data-a="exportMd">Export summary for Claude</button><button class="btn ghost" data-a="exportJson">Export full backup</button>
       <label class="btn ghost">Restore from backup<input id="restore" type="file" accept="application/json,.json" hidden></label>
-      <button class="btn ghost danger" data-a="reset">Erase everything</button></div></section>`;
+      <button class="btn ghost danger" data-a="reset">Erase everything</button></div></section>
+  <p class="muted small center">Version ${VERSION}</p>`;
 }
 
 // ---------- sheets ----------
@@ -563,5 +565,12 @@ document.addEventListener('change', (ev) => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !ui.sheet && tab !== 'settings') commit(); });
 
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+// Updates: check for a new version at launch and whenever the app comes back to the front, and reload once it is ready.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
+}
 commit();
