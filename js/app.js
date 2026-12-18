@@ -9,7 +9,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.2';
+const VERSION = '1.3';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
@@ -234,7 +234,7 @@ function vSettings() {
     <div class="col gap"><button class="btn ghost" data-a="exportMd">Export summary for Claude</button><button class="btn ghost" data-a="exportJson">Export full backup</button>
       <label class="btn ghost">Restore from backup<input id="restore" type="file" accept="application/json,.json" hidden></label>
       <button class="btn ghost danger" data-a="reset">Erase everything</button></div></section>
-  <p class="muted small center">Version ${VERSION}</p>`;
+  <div class="center pad"><button class="btn ghost small" data-a="update">Get latest version</button><p class="muted small">Version ${VERSION} · your logs are kept</p></div>`;
 }
 
 // ---------- sheets ----------
@@ -516,6 +516,17 @@ const A = {
       toast(`Imported ${S.program.days.length} training days`);
       tab = 'train'; draw(); window.scrollTo(0, 0);
     } catch (err) { toast(err.message); }
+  },
+  // Escape hatch for a stuck copy: drop the saved app files (not your data) and load fresh from the site.
+  async update() {
+    toast('Fetching the latest version…');
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
+      await Promise.all(regs.map((r) => r.unregister()));
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch { /* reload anyway */ }
+    location.replace(location.pathname + '?v=' + Date.now());
   },
   exportMd() { download(`training-log-${today()}.md`, summaryMd(), 'text/markdown'); },
   exportJson() { download(`trainer-backup-${today()}.json`, JSON.stringify(S), 'application/json'); },
