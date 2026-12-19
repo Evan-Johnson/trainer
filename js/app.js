@@ -1,25 +1,40 @@
-import { load, save, defaults, uid, today, addDays, weekStart, prettyDate, normalizeProgram, extractJson, parseFood } from './store.js';
-import { levelInfo, totalXp, xpOn, grant, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
+import { load, save, changedElsewhere, foreignWrite, stash, stashed, dropStash, normalizeState, defaults, uid, today, addDays, prettyDate, normalizeProgram, extractJson, parseFood, exKey, conv, validSet, MAX_SETS } from './store.js';
+import { levelInfo, totalXp, xpOn, grant, revoke, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreEntry, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
 
-let S = load();
+const boot = load();
+let S = boot.state;
 let tab = 'home';
-const ui = { foodDate: today(), sheet: null, chartEx: null, restEnd: 0 };
+const ui = {
+  foodDate: null, // null follows today; a date means the user is deliberately looking at an earlier day
+  sheet: null, shown: null, invoker: null, keepFocus: true,
+  chartEx: null, progText: '',
+  day: today(), li: levelInfo(totalXp(S)),
+  unsaved: false, // the last write failed: memory is ahead of storage
+  recovery: boot.status === 'corrupt' || boot.status === 'blocked' ? { why: boot.status, raw: boot.raw } : null, // saved data exists but cannot be used: never save over it
+  stale: false, // the screen should be redrawn once the user is not in the middle of something
+  reload: false, // a new app version is ready
+};
 
 const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.6';
+const VERSION = '1.7';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
-const PROGRAM_PROMPT = 'Write out my current training program with my current working weights as ONLY a JSON code block and no other text, in exactly this shape: {"name":"Program name","targets":{"kcal":2400,"protein":180,"carbs":240,"fat":75},"bodyweight":185,"days":[{"name":"Push","exercises":[{"name":"Bench Press","sets":3,"reps":"6-8","weight":185}]}]} Include every training day and every exercise. "weight" is the load I am currently using (0 for bodyweight moves). "targets" are my current daily calorie and macro targets, and "bodyweight" is my latest weigh-in.';
+const PROGRAM_PROMPT = 'Write out my current training program with my current working weights as ONLY a JSON code block and no other text, in exactly this shape: {"name":"Program name","units":"lb","targets":{"kcal":2400,"protein":180,"carbs":240,"fat":75},"bodyweight":185,"days":[{"name":"Push","exercises":[{"name":"Bench Press","sets":3,"reps":"6-8","weight":185}]}]} Include every training day and every exercise. "units" is "lb" or "kg" and applies to every weight and to bodyweight. "weight" is the load I am currently using (0 for bodyweight moves). "targets" are my current daily calorie and macro targets, and "bodyweight" is my latest weigh-in.';
 
 // ---------- helpers ----------
-const activeSession = () => S.sessions.find((x) => x.id === S.active) || null;
-const exKey = (n) => n.toLowerCase().trim();
+const activeSession = () => S.sessions.find((x) => x.id === S.active && !x.end) || null;
 const REC = { sauna: { icon: '♨️', label: 'Sauna', min: 15 }, plunge: { icon: '🧊', label: 'Cold plunge', min: 3 } };
 const recToday = (k) => S.recovery.find((r) => r.type === k && r.date === today());
+const foodDate = () => (ui.foodDate && ui.foodDate < today() ? ui.foodDate : today());
+const typing = () => !!document.activeElement?.matches?.('input, textarea, select');
+
+// A weight as shown in another unit (one decimal), and as pre-filled into a set (nearest half).
+const wt = (v, from, to = U()) => (v === '' || v == null ? '' : from === to ? v : Math.round(conv(v, from, to) * 10) / 10);
+const pre = (v, from, to) => (v === '' || v == null ? '' : from === to ? v : Math.round(conv(v, from, to) * 2) / 2);
 
 function nextDay() {
   const days = S.program.days;
@@ -28,14 +43,19 @@ function nextDay() {
   return days[(i + 1) % days.length] || null;
 }
 
-function lastEntry(name, notId) {
+// The most recent logged entry for a lift, preferring the same training day: {e, ses}.
+function lastEntry(name, notId, dayId) {
+  const k = exKey(name);
+  let any = null;
   for (let i = S.sessions.length - 1; i >= 0; i--) {
     const ses = S.sessions[i];
     if (ses.id === notId) continue;
-    const e = ses.entries.find((x) => exKey(x.name) === exKey(name) && x.sets.some((y) => y.done));
-    if (e) return e;
+    const e = ses.entries.find((x) => exKey(x.name) === k && x.sets.some(validSet));
+    if (!e) continue;
+    if (!dayId || ses.dayId === dayId) return { e, ses };
+    any ||= { e, ses };
   }
-  return null;
+  return any;
 }
 
 function toast(msg, cls = '') {
@@ -46,14 +66,75 @@ function toast(msg, cls = '') {
   setTimeout(() => el.remove(), 3200);
 }
 
+// ---------- saving ----------
+// Every write goes through persist(). A tab never saves over data it has not seen: it checks for another tab's
+// changes before each action (refresh) and again here.
+let saveTimer = 0;
+const OTHER_TAB = 'Updated with changes made in another tab. Check and try again.';
+
+function adopt() {
+  const r = load();
+  S = r.state;
+  if (r.status === 'corrupt' || r.status === 'blocked') { ui.recovery = { why: r.status, raw: r.raw }; openSheet(null); }
+  ui.li = levelInfo(totalXp(S));
+}
+function refresh() {
+  if (ui.recovery || ui.unsaved || !changedElsewhere()) return false;
+  adopt();
+  return true;
+}
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (ui.recovery) return;
+  if (!ui.unsaved && changedElsewhere()) { // should not happen, since every action refreshes first
+    adopt();
+    takePending();
+    toast('Another tab changed your log, so that last change was not saved. Try it again.');
+    return;
+  }
+  const ok = save(S);
+  if (ok === ui.unsaved) { ui.unsaved = !ok; showWarn(); }
+}
+const saveSoon = () => { if (!saveTimer) saveTimer = setTimeout(persist, 400); }; // typing: do not serialize the whole log on every key
+const flush = () => { if (saveTimer) persist(); };
+
+function showWarn() {
+  let el = $('#warn');
+  if (!el) { el = document.createElement('div'); el.id = 'warn'; el.setAttribute('role', 'alert'); document.body.prepend(el); }
+  el.hidden = !ui.unsaved;
+  el.innerHTML = ui.unsaved ? `<b>Not saved.</b> Storage on this phone is full or blocked, so your latest changes exist only on this screen. Export a backup before closing the app.
+    <span class="row gap"><button class="btn small" data-a="retrySave">Try again</button><button class="btn small" data-a="exportJson">Export backup</button></span>` : '';
+}
+
 function commit(render = true) {
-  const before = levelInfo(totalXp(S));
+  if (ui.recovery) return draw();
   evaluate(S);
-  save(S);
-  for (const g of takePending()) toast(`+${g.amt} XP  ${g.why}`, 'xp');
-  const after = levelInfo(totalXp(S));
-  if (after.lvl > before.lvl) levelUp(after, after.rank > before.rank);
+  persist();
+  let pr = false;
+  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; }
+  if (pr) navigator.vibrate?.([60, 40, 60]);
+  const li = levelInfo(totalXp(S)); // compared with the last committed level, so XP granted before this call counts too
+  if (li.lvl > ui.li.lvl) levelUp(li, li.rank > ui.li.rank);
+  ui.li = li;
   if (render) draw();
+}
+
+// Swaps in a whole new log (restore, undo, erase). The new copy must be saved before anything changes,
+// and the copy it replaces is kept for undo.
+function replaceState(next, done) {
+  const prev = ui.recovery ? ui.recovery.raw : JSON.stringify(S);
+  const undo = prev != null && stash(prev);
+  if (!save(next)) { toast('Could not save to this phone (storage full or blocked). Nothing was changed.'); return false; }
+  S = next;
+  ui.recovery = null;
+  ui.unsaved = false;
+  showWarn();
+  ui.li = levelInfo(totalXp(S));
+  ui.foodDate = null;
+  tab = 'home';
+  toast(undo ? `${done} Undo is in Settings.` : done);
+  return true;
 }
 
 function levelUp(li, promoted) {
@@ -106,9 +187,9 @@ function vHome() {
     <div class="row between"><h2>${act ? 'Workout in progress' : 'Next workout'}</h2><span class="muted small">${esc(S.program.name)}</span></div>
     ${act ? `<p>${esc(act.dayName)} · ${doneSets(act)} sets logged</p><button class="btn primary" data-a="tab" data-t="train">Resume</button>`
       : nd ? `<p><b>${esc(nd.name)}</b> <span class="muted">· ${nd.exercises.length} exercises</span></p><p class="muted small">${nd.exercises.map((e) => esc(e.name)).join(' · ')}</p>
-        <button class="btn primary" data-a="start" data-d="${nd.id}">Start workout</button>` : '<p class="muted">No program yet.</p>'}
+        <button class="btn primary" data-a="start" data-d="${esc(nd.id)}">Start workout</button>` : '<p class="muted">No program yet.</p>'}
   </section>
-  <section class="card" data-a="tab" data-t="food">
+  <section class="card" data-a="fuel" tabindex="0" role="link" aria-label="Fuel today, open food log">
     <div class="row between"><h2>Fuel today</h2><span class="muted small">${fmt(t.kcal)} / ${fmt(tg.kcal)} kcal</span></div>
     ${bar(t.kcal, tg.kcal, 'kcal')}
     <div class="macros">
@@ -118,10 +199,10 @@ function vHome() {
     </div>
   </section>
   <section class="card"><div class="row between"><h2>Recovery</h2><span class="muted small">days this week</span></div>
-    <div class="grid2">${Object.entries(REC).map(([k, r]) => { const t = recToday(k), goal = Math.round(+S.settings[k]) || 0, n = recDays(S, k, Array.from({ length: 7 }, (_, i) => addDays(weekStart(), i)));
+    <div class="grid2">${Object.entries(REC).map(([k, r]) => { const t = recToday(k), goal = Math.round(+S.settings[k]) || 0, n = recDays(S, k, weekDays());
       return `<button class="btn rec ${t ? 'primary' : 'ghost'}" data-a="rec" data-k="${k}"><span>${r.icon} ${r.label}</span><span class="small">${n}${goal ? ' / ' + goal : ''} · ${t ? `${t.min} min today` : 'tap to log'}</span></button>`; }).join('')}</div></section>
   ${S.chores.length ? (() => { const dc = dailyChores(S), n = choresDoneOn(S, today()), wk = weeklyChores(S), wn = wk.filter((c) => choreDone(S, c)).length;
-    return `<section class="card" data-a="tab" data-t="duties"><div class="row between"><h2>House duties</h2><span class="muted small">${dc.length ? `${n} / ${dc.length} today` : ''}${dc.length && wk.length ? ' · ' : ''}${wk.length ? `${wn} / ${wk.length} this week` : ''}</span></div>
+    return `<section class="card" data-a="tab" data-t="duties" tabindex="0" role="link" aria-label="House duties, open duties"><div class="row between"><h2>House duties</h2><span class="muted small">${dc.length ? `${n} / ${dc.length} today` : ''}${dc.length && wk.length ? ' · ' : ''}${wk.length ? `${wn} / ${wk.length} this week` : ''}</span></div>
     ${dc.length ? bar(n, dc.length) : bar(wn, wk.length)}<div class="muted small">${choresClear(S) ? 'Inspection passed for today.' : 'Tap to tick off chores for XP.'}</div></section>`; })() : ''}
   <section class="card"><h2>Daily orders</h2>${questList(dailyQuests(S))}<div class="muted small">Finish all three for a +50 XP bonus.</div></section>
   <section class="card"><h2>Weekly missions</h2>${questList(weeklyChallenges(S), true)}</section>`;
@@ -132,18 +213,18 @@ function vSession(ses) {
   return `
   <header class="row between pad"><div><div class="muted small">${prettyDate(ses.date)} · +${xp} XP so far</div><h1>${esc(ses.dayName)}</h1></div>
     <button class="btn primary" data-a="finish">Finish</button></header>
-  <div id="rest" class="rest" hidden></div>
+  <div id="rest" class="rest" hidden><span>Rest <b id="restT"></b></span><button class="btn ghost small" data-a="skipRest">Skip</button></div>
   ${ses.entries.map((e, ei) => {
-    const last = lastEntry(e.name, ses.id);
-    const lastTxt = last ? 'Last: ' + last.sets.filter((x) => x.done).map((x) => `${x.w}×${x.r}`).join(', ') : 'First time logging this';
+    const last = lastEntry(e.name, ses.id, ses.dayId);
+    const lastTxt = last ? 'Last: ' + last.e.sets.filter(validSet).map((x) => `${wt(+x.w || 0, last.ses.u, ses.u)}×${x.r}`).join(', ') : 'First time logging this';
     return `<section class="card"><div class="row between"><h2>${esc(e.name)}</h2><span class="muted small">${esc(e.target || '')}</span></div>
       <div class="muted small">${esc(lastTxt)}</div>
-      <div class="set-head"><span></span><span>${U()}</span><span></span><span>reps</span><span></span></div>
-      ${e.sets.map((x, si) => `<div class="set ${x.done ? 'done' : ''}"><span class="n">${si + 1}</span>
-        <input type="number" inputmode="decimal" step="any" value="${x.w ?? ''}" data-i="w" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} weight">
+      <div class="set-head"><span></span><span>${ses.u}</span><span></span><span>reps</span><span></span></div>
+      ${e.sets.map((x, si) => { const ok = validSet(x); return `<div class="set ${ok ? 'done' : ''}"><span class="n">${si + 1}</span>
+        <input type="number" inputmode="decimal" step="any" min="0" value="${x.w ?? ''}" data-i="w" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} weight">
         <span class="x">×</span>
-        <input type="number" inputmode="numeric" value="${x.r ?? ''}" data-i="r" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} reps">
-        <button class="tick" data-a="tick" data-e="${ei}" data-s="${si}" aria-label="Mark set ${si + 1} done" aria-pressed="${!!x.done}">✓</button></div>`).join('')}
+        <input type="number" inputmode="numeric" min="0" value="${x.r ?? ''}" data-i="r" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} reps">
+        <button class="tick" data-a="tick" data-e="${ei}" data-s="${si}" aria-label="Mark set ${si + 1} done" aria-pressed="${ok}">✓</button></div>`; }).join('')}
       <div class="row gap"><button class="btn ghost small" data-a="addset" data-e="${ei}">+ Set</button>
         ${e.sets.length > 1 ? `<button class="btn ghost small" data-a="rmset" data-e="${ei}">− Set</button>` : ''}</div></section>`;
   }).join('')}
@@ -158,15 +239,15 @@ function vTrain() {
   <header class="pad"><div class="muted small">Program</div><h1>${esc(S.program.name)}</h1></header>
   ${S.program.days.map((d) => `<section class="card ${nd && d.id === nd.id ? 'next' : ''}">
     <div class="row between"><h2>${esc(d.name)}</h2>${nd && d.id === nd.id ? '<span class="pill">Up next</span>' : ''}</div>
-    <table class="plan">${d.exercises.map((e) => `<tr><td>${esc(e.name)}</td><td>${e.sets} × ${esc(e.reps)}</td><td>${e.weight ? e.weight + ' ' + U() : 'BW'}</td></tr>`).join('')}</table>
-    <div class="row gap"><button class="btn primary" data-a="start" data-d="${d.id}">Start</button><button class="btn ghost" data-a="editday" data-d="${d.id}">Edit</button></div></section>`).join('')}
+    <table class="plan">${d.exercises.map((e) => `<tr><td>${esc(e.name)}</td><td>${e.sets} × ${esc(e.reps)}</td><td>${e.weight ? wt(e.weight, e.u) + ' ' + U() : 'BW'}</td></tr>`).join('')}</table>
+    <div class="row gap"><button class="btn primary" data-a="start" data-d="${esc(d.id)}">Start</button><button class="btn ghost" data-a="editday" data-d="${esc(d.id)}">Edit</button></div></section>`).join('')}
   <div class="pad"><button class="btn ghost" data-a="addday">+ Add training day</button></div>
   <section class="card"><h2>Recent workouts</h2>${hist.length ? hist.map((x) => `<div class="hist"><div><b>${esc(x.dayName)}</b><div class="muted small">${prettyDate(x.date)}</div></div>
-    <div class="small right">${doneSets(x)} sets<br><span class="muted">${fmt(volume(x))} ${U()}</span></div></div>`).join('') : '<p class="muted">Nothing logged yet. Your first workout earns the Enlisted badge.</p>'}</section>`;
+    <div class="small right">${doneSets(x)} sets<br><span class="muted">${fmt(conv(volume(x), x.u, U()))} ${U()}</span></div></div>`).join('') : '<p class="muted">Nothing logged yet. Your first workout earns the Enlisted badge.</p>'}</section>`;
 }
 
 function vFood() {
-  const d = ui.foodDate, t = totals(S, d), tg = S.targets, meals = mealsOn(S, d);
+  const d = foodDate(), t = totals(S, d), tg = S.targets, meals = mealsOn(S, d);
   const recent = [];
   for (let i = S.meals.length - 1; i >= 0 && recent.length < 6; i--) if (!recent.some((r) => r.name === S.meals[i].name)) recent.push(S.meals[i]);
   const left = tg.kcal - t.kcal;
@@ -183,17 +264,17 @@ function vFood() {
     </div>
   </section>
   <div class="row gap pad"><button class="btn primary grow" data-a="snap">📷 Photo with Claude</button><button class="btn ghost" data-a="manual">+ Manual</button></div>
-  ${recent.length ? `<div class="chips pad">${recent.map((m) => `<button class="chip" data-a="again" data-id="${m.id}">+ ${esc(m.name)}</button>`).join('')}</div>` : ''}
+  ${recent.length ? `<div class="chips pad">${recent.map((m) => `<button class="chip" data-a="again" data-id="${esc(m.id)}">+ ${esc(m.name)}</button>`).join('')}</div>` : ''}
   <section class="card"><h2>Logged</h2>${meals.length ? meals.map((m) => `<div class="hist"><div><b>${esc(m.name)}</b>
     <div class="muted small">P ${m.p} · C ${m.c} · F ${m.f}</div></div><div class="row gap"><b>${fmt(m.kcal)}</b>
-    <button class="btn ghost small" data-a="delmeal" data-id="${m.id}" aria-label="Delete ${esc(m.name)}">✕</button></div></div>`).join('') : '<p class="muted">Nothing logged for this day.</p>'}</section>`;
+    <button class="btn ghost small" data-a="delmeal" data-id="${esc(m.id)}" aria-label="Delete ${esc(m.name)}">✕</button></div></div>`).join('') : '<p class="muted">Nothing logged for this day.</p>'}</section>`;
 }
 
 function choreRows(list) {
   return list.map((c) => { const done = choreDone(S, c);
-    return `<div class="chore ${done ? 'done' : ''}" data-a="chore" data-id="${c.id}"><button class="tick" aria-label="Mark ${esc(c.name)} done" aria-pressed="${done}">✓</button>
+    return `<div class="chore ${done ? 'done' : ''}" data-a="chore" data-id="${esc(c.id)}"><button class="tick" data-a="chore" data-id="${esc(c.id)}" aria-label="Mark ${esc(c.name)} done" aria-pressed="${done}">✓</button>
       <div class="ch-t">${esc(c.name)}</div><div class="q-xp">+${c.xp}</div>
-      <button class="btn ghost small" data-a="editchore" data-id="${c.id}" aria-label="Edit ${esc(c.name)}">✎</button></div>`; }).join('');
+      <button class="btn ghost small" data-a="editchore" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.name)}">✎</button></div>`; }).join('');
 }
 
 function vDuties() {
@@ -213,114 +294,147 @@ function vDuties() {
 function vProgress() {
   const li = levelInfo(totalXp(S));
   const ws = [...S.weights].sort((a, b) => a.date.localeCompare(b.date));
-  const names = [...new Set(S.sessions.flatMap((x) => x.entries.filter((e) => e.sets.some((y) => y.done)).map((e) => e.name)))];
-  const sel = names.includes(ui.chartEx) ? ui.chartEx : names[0];
+  const lifts = new Map(); // one entry per lift however its name was capitalized
+  for (const x of S.sessions) for (const e of x.entries) if (e.sets.some(validSet) && !lifts.has(exKey(e.name))) lifts.set(exKey(e.name), e.name);
+  const sel = lifts.has(ui.chartEx) ? ui.chartEx : lifts.keys().next().value;
+  // Every block of the lift in a session counts. A lift that has ever been loaded is charted by estimated
+  // one-rep max over its weighted sets; a lift that never has is charted by its best set.
+  const setsIn = (x) => x.entries.filter((e) => exKey(e.name) === sel).flatMap((e) => e.sets.filter(validSet));
+  const weighted = !!sel && S.sessions.some((x) => setsIn(x).some((y) => y.w > 0));
+  let skipped = false;
   const exPts = sel ? S.sessions.map((x) => {
-    const e = x.entries.find((y) => exKey(y.name) === exKey(sel));
-    const best = e ? Math.max(0, ...e.sets.filter((y) => y.done).map((y) => (y.w ? y.w * (1 + y.r / 30) : y.r))) : 0;
-    return best ? { x: x.date.slice(5), y: best } : null;
+    const all = setsIn(x), ys = (weighted ? all.filter((y) => y.w > 0) : all).map((y) => (weighted ? conv(y.w, x.u, U()) * (1 + y.r / 30) : y.r));
+    if (all.length && !ys.length) skipped = true;
+    return ys.length ? { x: x.date.slice(5), y: Math.max(...ys) } : null;
   }).filter(Boolean) : [];
+  const todayW = S.weights.find((w) => w.date === today());
   return `
   <header class="pad"><div class="muted small">Level ${li.lvl} · ${esc(li.title)}</div><h1>Progress</h1></header>
   <section class="card stats"><div><b>${finished(S).length}</b><span>workouts</span></div><div><b>${S.prs.length}</b><span>titans slain</span></div>
     <div><b>${streak(S)}</b><span>day streak</span></div><div><b>${fmt(totalXp(S))}</b><span>total XP</span></div></section>
   <section class="card"><h2>Ranks</h2><div class="ranks">${RANKS.map(([lv, name], i) => `<div class="rank ${i < li.rank ? 'past' : i === li.rank ? 'now' : ''}"><span class="r-dot">${i <= li.rank ? '✓' : ''}</span><b>${esc(name)}</b><span class="muted small">Level ${lv}</span></div>`).join('')}</div></section>
   <section class="card"><h2>Bodyweight</h2>
-    <div class="row gap"><input id="bw" type="number" inputmode="decimal" step="any" placeholder="Today's weight (${U()})" aria-label="Today's bodyweight" value="${S.weights.find((w) => w.date === today())?.w ?? ''}">
+    <div class="row gap"><input id="bw" type="number" inputmode="decimal" step="any" min="0" placeholder="Today's weight (${U()})" aria-label="Today's bodyweight in ${U()}" value="${todayW ? wt(todayW.w, todayW.u) : ''}">
       <button class="btn primary" data-a="weigh">Log</button></div>
-    <div class="c-weight">${lineChart(ws.slice(-60).map((w) => ({ x: w.date.slice(5), y: w.w })))}</div></section>
-  <section class="card"><h2>Strength</h2>${sel ? `<select id="chartEx" aria-label="Exercise">${names.map((n) => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-    <div class="muted small">Estimated one-rep max per session</div><div class="c-str">${lineChart(exPts)}</div>` : '<p class="muted">Finish a workout to see strength trends.</p>'}</section>
-  <section class="card"><h2>Titans slain <span class="muted small">personal records</span></h2>${S.prs.length ? S.prs.slice(-8).reverse().map((p) => `<div class="hist"><b>${esc(p.name)}</b><span>${p.w ? p.w + ' ' + U() + ' × ' : ''}${p.r} <span class="muted small">${prettyDate(p.date)}</span></span></div>`).join('') : '<p class="muted">Beat a previous best on any lift to slay a titan (+50 XP).</p>'}</section>
+    <div class="c-weight">${lineChart(ws.slice(-60).map((w) => ({ x: w.date.slice(5), y: conv(w.w, w.u, U()) })))}</div></section>
+  <section class="card"><h2>Strength</h2>${sel ? `<select id="chartEx" aria-label="Exercise">${[...lifts].map(([k, n]) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    <div class="muted small">${weighted ? `Estimated one-rep max per session (${U()})${skipped ? ' · weighted sets only' : ''}` : 'Best set per session (reps, or seconds for timed holds)'}</div><div class="c-str">${lineChart(exPts)}</div>` : '<p class="muted">Finish a workout to see strength trends.</p>'}</section>
+  <section class="card"><h2>Titans slain <span class="muted small">personal records</span></h2>${S.prs.length ? S.prs.slice(-8).reverse().map((p) => `<div class="hist"><b>${esc(p.name)}</b><span>${p.w ? wt(p.w, p.u) + ' ' + U() + ' × ' : ''}${p.r} <span class="muted small">${prettyDate(p.date)}</span></span></div>`).join('') : '<p class="muted">Beat a previous best on any lift to slay a titan (+50 XP).</p>'}</section>
   <section class="card"><h2>Badges <span class="muted small">${Object.keys(S.ach).length} / ${ACHIEVEMENTS.length}</span></h2>
     <div class="badges">${ACHIEVEMENTS.map((a) => `<div class="badge ${S.ach[a.id] ? 'on' : ''}"><div class="b-ic">${a.icon}</div><b>${esc(a.t)}</b><span class="muted small">${esc(a.d)}</span></div>`).join('')}</div></section>`;
 }
 
+const fileButton = (label, id, accept) => `<label class="btn ghost filebtn">${label}<input id="${id}" class="vh" type="file" accept="${accept}"></label>`;
+
 function vSettings() {
   const tg = S.targets;
-  const f = (label, path, val, type = 'number') => `<label class="field"><span>${label}</span><input type="${type}" ${type === 'number' ? 'inputmode="numeric"' : ''} value="${esc(val)}" data-bind="${path}"></label>`;
+  const f = (label, path, val, type = 'number') => `<label class="field"><span>${label}</span><input type="${type}" ${type === 'number' ? 'inputmode="numeric" min="0"' : ''} value="${esc(val)}" data-bind="${path}"></label>`;
   return `
   <header class="pad"><h1>Settings</h1></header>
   <section class="card"><h2>Import from Claude</h2>
     <p class="muted small">1. Copy the request. 2. Paste it into your Evan's Personal Trainer project in the Claude app. 3. Copy Claude's reply and paste it below.</p>
     <button class="btn ghost" data-a="copy" data-k="program">Copy request for Claude</button>
-    <textarea id="progText" rows="4" placeholder="Paste Claude's reply here" aria-label="Claude's reply"></textarea>
+    <textarea id="progText" rows="4" placeholder="Paste Claude's reply here" aria-label="Claude's reply">${esc(ui.progText)}</textarea>
     <div class="row gap"><button class="btn ghost" data-a="pasteInto" data-target="progText">Paste</button><button class="btn primary" data-a="importProgram">Import program</button></div></section>
   <section class="card"><h2>Food photos</h2>
     <p class="muted small">Optional: add this rule to your Claude project's instructions so any food photo you send there comes back ready to paste.</p>
     <button class="btn ghost" data-a="copy" data-k="rule">Copy project rule</button></section>
   <section class="card"><h2>Daily targets</h2><div class="grid2">${f('Calories', 'targets.kcal', tg.kcal)}${f('Protein (g)', 'targets.protein', tg.protein)}${f('Carbs (g)', 'targets.carbs', tg.carbs)}${f('Fat (g)', 'targets.fat', tg.fat)}</div></section>
-  <section class="card"><h2>Weekly recovery goals</h2><p class="muted small">Days per week. Set to 0 to turn a goal off.</p><div class="grid2">${f('Sauna days', 'settings.sauna', S.settings.sauna)}${f('Cold plunge days', 'settings.plunge', S.settings.plunge)}</div></section>
+  <section class="card"><h2>Weekly recovery goals</h2><p class="muted small">Days per week, 0 to 7. Set to 0 to turn a goal off.</p><div class="grid2">${f('Sauna days', 'settings.sauna', S.settings.sauna)}${f('Cold plunge days', 'settings.plunge', S.settings.plunge)}</div></section>
   <section class="card"><h2>Profile</h2><div class="grid2">${f('Name', 'profile.name', S.profile.name, 'text')}${f('Rest timer (sec)', 'settings.rest', S.settings.rest)}</div>
-    <label class="field"><span>Units</span><select data-bind="profile.units"><option ${U() === 'lb' ? 'selected' : ''}>lb</option><option ${U() === 'kg' ? 'selected' : ''}>kg</option></select></label></section>
+    <label class="field"><span>Units</span><select data-bind="profile.units"><option ${U() === 'lb' ? 'selected' : ''}>lb</option><option ${U() === 'kg' ? 'selected' : ''}>kg</option></select></label>
+    <p class="muted small">Switching units converts what is shown. What you logged stays exactly as you entered it.</p></section>
   <section class="card"><h2>Backup and review</h2>
     <p class="muted small">Your data lives only on this phone. Export a backup regularly; the summary is written for uploading to your Claude project.</p>
     <div class="col gap"><button class="btn ghost" data-a="exportMd">Export summary for Claude</button><button class="btn ghost" data-a="exportJson">Export full backup</button>
-      <label class="btn ghost">Restore from backup<input id="restore" type="file" accept="application/json,.json" hidden></label>
+      ${fileButton('Restore from backup', 'restore', 'application/json,.json')}
+      ${stashed() ? '<button class="btn ghost" data-a="undoReplace">Undo last restore or erase</button><button class="btn ghost small" data-a="dropUndo">Delete the undo copy</button>' : ''}
       <button class="btn ghost danger" data-a="reset">Erase everything</button></div></section>
   <div class="center pad"><button class="btn ghost small" data-a="update">Get latest version</button><p class="muted small">Version ${VERSION} · your logs are kept</p></div>`;
 }
 
+// Shown instead of the app when saved data exists but cannot be read. Nothing is saved while this is up.
+function vRecovery() {
+  const blocked = ui.recovery.why === 'blocked';
+  return `
+  <header class="pad"><div class="muted small">Trainer</div><h1>Your log needs attention</h1></header>
+  <section class="card">
+    ${blocked ? '<p>This browser is blocking access to storage, so Trainer cannot read or save your log. Nothing has been changed.</p><p class="muted small">Check that private browsing is off and that site data is allowed, then try again.</p>'
+      : '<p>Trainer found saved data on this phone but could not read it. It has not been changed or overwritten.</p><p class="muted small">Download a copy of the saved data first. Then restore from a backup, or start fresh.</p>'}
+    <div class="col gap"><button class="btn primary" data-a="retryLoad">Try again</button>
+      ${blocked ? '' : `<button class="btn ghost" data-a="saveRaw">Download the saved data</button>
+      ${fileButton('Restore from backup', 'restore', 'application/json,.json')}
+      <button class="btn ghost danger" data-a="fresh">Start fresh</button>`}</div></section>`;
+}
+
 // ---------- sheets ----------
 function mealForm(m = {}, i = '') {
-  const n = (k, label) => `<label class="field"><span>${label}</span><input type="number" inputmode="numeric" data-mf="${k}${i}" value="${m[k] ?? ''}"></label>`;
+  const n = (k, label) => `<label class="field"><span>${label}</span><input type="number" inputmode="numeric" min="0" data-mf="${k}${i}" value="${m[k] ?? ''}"></label>`;
   return `<label class="field"><span>Name</span><input type="text" data-mf="name${i}" value="${esc(m.name || '')}" placeholder="e.g. Chicken burrito bowl"></label>
     <div class="grid4">${n('kcal', 'kcal')}${n('p', 'Protein')}${n('c', 'Carbs')}${n('f', 'Fat')}</div>`;
 }
+const logTo = (d) => `<p class="muted small">Logging to <b>${prettyDate(d)}</b>${d === today() ? '' : ` (${d})`}.</p>`;
 
 function vSheet() {
   const sh = ui.sheet;
   if (!sh) return '';
   let body = '';
   if (sh.type === 'snap') {
-    body = `<h2>Photo with Claude</h2>
+    body = `<h2>Photo with Claude</h2>${logTo(sh.date)}
       <ol class="steps">
-        <li><b>Take or pick the photo</b><label class="btn ghost">${sh.file ? 'Change photo' : '📷 Choose photo'}<input id="photo" type="file" accept="image/*" hidden></label>
+        <li><b>Take or pick the photo</b>${fileButton(sh.file ? 'Change photo' : '📷 Choose photo', 'photo', 'image/*')}
           ${sh.url ? `<img class="thumb" src="${sh.url}" alt="Selected food photo">` : ''}</li>
         <li><b>Send it to Claude</b><span class="muted small">The request is copied for you. If Claude shows only the photo, paste the request and send.</span>
           <button class="btn primary" data-a="share" ${sh.file ? '' : 'disabled'}>Send to Claude</button>
-          <button class="btn ghost small" data-a="copy" data-k="food">Just copy the request</button></li>
+          <button class="btn ghost small" data-a="copy" data-k="food">Just copy the request</button>
+          ${sh.showPrompt ? `<textarea readonly rows="4" aria-label="Request for Claude. Copying was blocked, so select and copy it here.">${esc(FOOD_PROMPT)}</textarea>` : ''}</li>
         <li><b>Copy Claude's reply, then come back</b>
           <button class="btn primary" data-a="pasteFood">Paste reply</button>
-          <textarea id="foodText" rows="3" placeholder="Or paste Claude's reply here" aria-label="Claude's reply"></textarea>
+          <textarea id="foodText" rows="3" placeholder="Or paste Claude's reply here" aria-label="Claude's reply">${esc(sh.text || '')}</textarea>
           <button class="btn ghost small" data-a="useFoodText">Use this text</button></li>
       </ol>`;
   } else if (sh.type === 'review') {
-    body = `<h2>Check and save</h2><p class="muted small">Claude's numbers are estimates. Adjust anything that looks off.</p>
+    body = `<h2>Check and save</h2><p class="muted small">Claude's numbers are estimates. Adjust anything that looks off.</p>${logTo(sh.date)}
+      ${sh.note ? `<div class="note">${esc(sh.note)}</div>` : ''}
       ${sh.items.map((m, i) => `<div class="review">${mealForm(m, i)}</div>`).join('')}
-      <button class="btn primary" data-a="saveReview">Add ${sh.items.length > 1 ? `${sh.items.length} items` : 'to log'}</button>`;
+      <button class="btn primary" data-a="saveReview">Add ${sh.items.length > 1 ? `${sh.items.length} items as one meal` : 'to log'}</button>`;
   } else if (sh.type === 'manual') {
-    body = `<h2>Add food</h2>${mealForm()}<button class="btn primary" data-a="saveManual">Add to log</button>`;
+    body = `<h2>Add food</h2>${logTo(sh.date)}${mealForm()}<button class="btn primary" data-a="saveManual">Add to log</button>`;
   } else if (sh.type === 'editday') {
     const d = sh.day;
-    body = `<h2>Edit day</h2><label class="field"><span>Day name</span><input type="text" id="dayName" value="${esc(d.name)}"></label>
+    body = `<h2>${sh.isNew ? 'New training day' : 'Edit day'}</h2><label class="field"><span>Day name</span><input type="text" id="dayName" value="${esc(d.name)}"></label>
       <div class="ed-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span>${U()}</span><span></span></div>
-      ${d.exercises.map((e, i) => `<div class="ed-row" data-row="${i}"><input type="text" data-ef="name" value="${esc(e.name)}" aria-label="Exercise name">
-        <input type="number" inputmode="numeric" data-ef="sets" value="${e.sets}" aria-label="Sets"><input type="text" data-ef="reps" value="${esc(e.reps)}" aria-label="Reps">
-        <input type="number" inputmode="decimal" step="any" data-ef="weight" value="${e.weight}" aria-label="Weight"><button class="btn ghost small" data-a="edRm" data-n="${i}" aria-label="Remove ${esc(e.name)}">✕</button></div>`).join('')}
+      ${d.exercises.map((e, i) => `<div class="ed-row" data-row="${i}"><input type="text" data-ef="name" data-n="${i}" value="${esc(e.name)}" placeholder="Exercise" aria-label="Exercise name">
+        <input type="number" inputmode="numeric" min="1" max="${MAX_SETS}" data-ef="sets" data-n="${i}" value="${e.sets}" aria-label="Sets"><input type="text" data-ef="reps" data-n="${i}" value="${esc(e.reps)}" aria-label="Reps">
+        <input type="number" inputmode="decimal" step="any" min="0" data-ef="weight" data-n="${i}" value="${wt(e.weight, e.u)}" aria-label="Weight in ${U()}"><button class="btn ghost small" data-a="edRm" data-n="${i}" aria-label="Remove ${esc(e.name || 'exercise')}">✕</button></div>`).join('')}
       <button class="btn ghost" data-a="edAdd">+ Exercise</button>
-      <div class="row gap"><button class="btn primary grow" data-a="edSave">Save</button><button class="btn ghost danger" data-a="edDelDay">Delete day</button></div>`;
+      <div class="row gap"><button class="btn primary grow" data-a="edSave">Save</button>${sh.isNew ? '' : '<button class="btn ghost danger" data-a="edDelDay">Delete day</button>'}</div>`;
   } else if (sh.type === 'rec') {
     const r = REC[sh.k], t = recToday(sh.k);
-    body = `<h2>${r.icon} ${r.label}</h2><label class="field"><span>Minutes</span><input type="number" inputmode="decimal" step="any" id="recMin" value="${t ? t.min : r.min}"></label>
+    body = `<h2>${r.icon} ${r.label}</h2><label class="field"><span>Minutes</span><input type="number" inputmode="decimal" step="any" min="0" id="recMin" value="${t ? t.min : r.min}"></label>
       <div class="row gap"><button class="btn primary grow" data-a="saveRec">${t ? 'Update' : 'Log session'}</button>${t ? '<button class="btn ghost danger" data-a="rmRec">Remove</button>' : ''}</div>`;
   } else if (sh.type === 'chore') {
     const c = sh.c, opt = (v, label, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
     body = `<h2>${c.id ? 'Edit duty' : 'New duty'}</h2><label class="field"><span>Chore</span><input type="text" id="chName" value="${esc(c.name)}" placeholder="e.g. Water the plants"></label>
       <div class="grid2"><label class="field"><span>Effort</span><select id="chXp">${opt(10, 'Quick · 10 XP', c.xp)}${opt(20, 'Standard · 20 XP', c.xp)}${opt(30, 'Big job · 30 XP', c.xp)}</select></label>
         <label class="field"><span>Repeats</span><select id="chEvery">${opt('day', 'Every day', c.every)}${opt('week', 'Once a week', c.every)}</select></label></div>
+      ${c.id ? '<p class="muted small">Changing how often it repeats takes effect from now. Earlier completions and their XP stay as they are.</p>' : ''}
       <div class="row gap"><button class="btn primary grow" data-a="saveChore">Save</button>${c.id ? '<button class="btn ghost danger" data-a="rmChore">Delete</button>' : ''}</div>`;
   } else if (sh.type === 'addex') {
     body = `<h2>Add exercise</h2><label class="field"><span>Name</span><input type="text" id="newEx" placeholder="e.g. Face Pull"></label><button class="btn primary" data-a="saveAddex">Add</button>`;
   } else if (sh.type === 'summary') {
     const x = sh.ses;
     body = `<div class="center"><div class="b-ic big">💪</div><h2>Mission complete</h2><p class="muted">${esc(x.dayName)}</p></div>
-      <div class="stats"><div><b>${doneSets(x)}</b><span>sets</span></div><div><b>${fmt(volume(x))}</b><span>${U()} lifted</span></div><div><b>${sh.prs}</b><span>titans slain</span></div><div><b>+${sh.xp}</b><span>XP</span></div></div>
+      <div class="stats"><div><b>${doneSets(x)}</b><span>sets</span></div><div><b>${fmt(volume(x))}</b><span>${x.u} lifted</span></div><div><b>${sh.prs}</b><span>titans slain</span></div><div><b>+${sh.xp}</b><span>XP</span></div></div>
       <button class="btn primary" data-a="close">Nice</button>`;
   } else if (sh.type === 'confirm') {
-    body = `<h2>${esc(sh.title)}</h2><p class="muted">${esc(sh.msg)}</p><div class="row gap"><button class="btn ghost grow" data-a="close">Cancel</button><button class="btn primary danger grow" data-a="confirmYes">${esc(sh.yes)}</button></div>`;
+    body = `<h2>${esc(sh.title)}</h2><p class="muted">${esc(sh.msg)}</p>${sh.list?.length ? `<ul class="clist">${sh.list.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+      <div class="row gap"><button class="btn ghost grow" data-a="close">Cancel</button><button class="btn primary danger grow" data-a="confirmYes">${esc(sh.yes)}</button></div>`;
+  } else if (sh.type === 'text') {
+    body = `<h2>${esc(sh.title)}</h2><p class="muted small">Copying was blocked here. Select the text below and copy it yourself.</p>
+      <textarea id="copyBox" readonly rows="8" aria-label="${esc(sh.title)}">${esc(sh.text)}</textarea><button class="btn primary" data-a="close">Done</button>`;
   }
-  return `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" data-a="close" aria-label="Close">✕</button>${body}</div>`;
+  return `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t" tabindex="-1"><button class="sheet-x" data-a="close" aria-label="Close">✕</button>${body.replace('<h2>', '<h2 id="sheet-t">')}</div>`;
 }
 
 // Tab icons, drawn for this app: the wall and its gate, crossed blades, a steaming potato, a broom, rank chevrons, a key.
@@ -335,102 +449,199 @@ const TABS = [
 ];
 const VIEWS = { home: vHome, train: vTrain, food: vFood, duties: vDuties, progress: vProgress, settings: vSettings };
 
-function draw() {
-  const y = window.scrollY;
-  $('#view').innerHTML = VIEWS[tab]();
-  $('#sheet').innerHTML = vSheet();
-  $('#tabs').innerHTML = TABS.map(([id, ic, label]) => `<button class="${tab === id ? 'on' : ''}" data-a="tab" data-t="${id}" ${tab === id ? 'aria-current="page"' : ''}><span>${ic}</span>${label}</button>`).join('');
-  document.body.classList.toggle('locked', !!ui.sheet);
-  window.scrollTo(0, y);
-  tickRest();
+// A selector that finds the focused control again after the screen is rebuilt.
+function focusKey() {
+  const el = document.activeElement;
+  const root = el?.closest?.('#sheet, #tabs, #view');
+  if (!root) return null;
+  if (el.id) return '#' + CSS.escape(el.id);
+  const attrs = Object.entries(el.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}="${CSS.escape(v)}"]`).join('');
+  return attrs ? `#${root.id} ${el.tagName.toLowerCase()}${attrs}` : null;
 }
+const refocus = (sel) => { if (sel) try { $(sel)?.focus({ preventScroll: true }); } catch { /* selector no longer matches anything */ } };
 
-// ---------- rest timer ----------
-function tickRest() {
+function draw() {
+  const held = ui.keepFocus ? focusKey() : null;
+  const y = window.scrollY, rec = !!ui.recovery, open = !!ui.sheet;
+  $('#view').innerHTML = rec ? vRecovery() : VIEWS[tab]();
+  $('#sheet').innerHTML = vSheet();
+  $('#tabs').innerHTML = rec ? '' : TABS.map(([id, ic, label]) => `<button class="${tab === id ? 'on' : ''}" data-a="tab" data-t="${id}" ${tab === id ? 'aria-current="page"' : ''}><span>${ic}</span>${label}</button>`).join('');
+  $('#tabs').hidden = rec;
+  document.body.classList.toggle('locked', open);
+  $('#view').inert = open; // while a sheet is up, nothing behind it can be reached
+  $('#tabs').inert = open;
+  window.scrollTo(0, y);
+  drawRest();
+  if (ui.sheet !== ui.shown) { // a sheet opened, was replaced or closed
+    if (open) { if (!ui.shown) ui.invoker = held; $('.sheet').focus({ preventScroll: true }); }
+    else { refocus(ui.invoker); ui.invoker = null; }
+    ui.shown = ui.sheet;
+  } else refocus(held);
+  ui.stale = false;
+}
+const redrawSoon = () => { if (ui.sheet) ui.stale = true; else draw(); }; // never rebuild a sheet somebody is filling in
+
+// ---------- rest timer, midnight and updates ----------
+function drawRest() {
   const el = $('#rest');
   if (!el) return;
-  const left = Math.ceil((ui.restEnd - Date.now()) / 1000);
-  if (left <= 0) {
-    if (!el.hidden && ui.restEnd) navigator.vibrate?.(200);
-    el.hidden = true;
-    ui.restEnd = 0;
-    return;
-  }
-  el.hidden = false;
-  el.innerHTML = `Rest <b>${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</b> <button class="btn ghost small" data-a="skipRest">Skip</button>`;
+  const end = activeSession()?.rest || 0, left = end ? Math.ceil((end - Date.now()) / 1000) : 0;
+  el.hidden = left <= 0;
+  if (left <= 0) return;
+  const t = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, b = $('#restT');
+  if (b.textContent !== t) b.textContent = t; // only the digits change, so Skip stays put and keeps focus
 }
-setInterval(tickRest, 500);
+
+function tick() {
+  if (ui.reload && !ui.sheet && !typing() && !ui.progText) { flush(); return location.reload(); } // wait until no draft would be lost
+  if (document.hidden || ui.recovery) return;
+  const ses = activeSession();
+  if (ses?.rest && Date.now() >= ses.rest) { // the deadline lives in the session, so it survives tab switches and reloads
+    if (refresh()) return redrawSoon();
+    const late = Date.now() - ses.rest > 60000;
+    ses.rest = 0;
+    if (!late) { navigator.vibrate?.(200); if (tab !== 'train' || ui.sheet) toast('Rest over. Next set.'); }
+    persist();
+  }
+  drawRest();
+  if (today() !== ui.day || ui.stale) { // a new day: refresh dates and orders once the user is not mid-entry
+    if (ui.sheet || typing()) ui.stale = true;
+    else { ui.day = today(); commit(); }
+  }
+}
+setInterval(tick, 500);
 
 // ---------- actions ----------
-function addMeal(m, src) {
-  S.meals.push({ id: uid(), date: ui.foodDate, ts: Date.now(), name: m.name || 'Meal', kcal: +m.kcal || 0, p: +m.p || 0, c: +m.c || 0, f: +m.f || 0, src });
+function addMeal(m, src, date, meal) {
+  S.meals.push({ id: uid(), date, ts: Date.now(), name: m.name || 'Meal', kcal: +m.kcal || 0, p: +m.p || 0, c: +m.c || 0, f: +m.f || 0, src, ...(meal ? { meal } : {}) });
 }
+// Returns null when a number is negative or not a number.
 function readMeal(i = '') {
   const v = (k) => $(`[data-mf="${k}${i}"]`)?.value ?? '';
-  return { name: v('name').trim(), kcal: Math.round(+v('kcal') || 0), p: Math.round(+v('p') || 0), c: Math.round(+v('c') || 0), f: Math.round(+v('f') || 0) };
+  const m = { name: v('name').trim() };
+  for (const k of ['kcal', 'p', 'c', 'f']) {
+    const n = v(k).trim() === '' ? 0 : Number(v(k));
+    if (!Number.isFinite(n) || n < 0 || n > 100000) return null;
+    m[k] = Math.round(n);
+  }
+  return m;
 }
+const hasFood = (m) => m.kcal || m.p || m.c || m.f;
 function readDayForm() {
   const d = ui.sheet.day;
   d.name = $('#dayName').value.trim() || d.name;
   d.exercises = [...document.querySelectorAll('.ed-row')].map((row, i) => {
-    const v = (k) => $(`[data-ef="${k}"]`, row).value;
-    return { id: d.exercises[i]?.id || uid(), name: v('name').trim() || 'Exercise', sets: Math.max(1, parseInt(v('sets')) || 1), reps: v('reps').trim() || '10', weight: parseFloat(v('weight')) || 0 };
+    const v = (k) => $(`[data-ef="${k}"]`, row).value, old = d.exercises[i];
+    const w = parseFloat(v('weight')), weight = w >= 0 ? w : 0;
+    const same = old && weight === wt(old.weight, old.u); // untouched: keep the value and unit it was entered in
+    return { id: old?.id || uid(), name: v('name').trim(), sets: Math.min(MAX_SETS, Math.max(1, parseInt(v('sets')) || 1)), reps: v('reps').trim() || '10', weight: same ? old.weight : weight, u: same ? old.u : U(), ts: old?.ts || 0 };
   });
 }
+function showText(title, text) { openSheet({ type: 'text', title, text }); draw(); $('#copyBox')?.select(); }
 async function copyText(t, msg = 'Copied') {
-  try { await navigator.clipboard.writeText(t); toast(msg); return true; } catch { toast('Could not copy. Long-press to copy instead.'); return false; }
+  try { await navigator.clipboard.writeText(t); toast(msg); return true; } catch { return false; }
 }
 function download(name, text, type) {
   const file = new File([text], name, { type });
-  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) { navigator.share({ files: [file] }).catch(() => {}); return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const viaLink = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+    // Closing the share sheet is a choice; anything else is a failure, so fall back to a plain download.
+    navigator.share({ files: [file] }).catch((err) => { if (err?.name !== 'AbortError') { viaLink(); toast('Sharing failed, so the file was downloaded instead.'); } });
+    return;
+  }
+  viaLink();
 }
 function summaryMd() {
-  const from = addDays(today(), -42);
-  const L = [`# Training log export (${today()})`, '', `Level ${levelInfo(totalXp(S)).lvl}, ${streak(S)}-day streak. Units: ${U()}.`,
-    `Targets: ${S.targets.kcal} kcal, ${S.targets.protein}g protein, ${S.targets.carbs}g carbs, ${S.targets.fat}g fat.`, '', '## Workouts (last 6 weeks)'];
-  for (const x of finished(S).filter((s) => s.date >= from)) {
+  const to = today(), from = addDays(to, -41), inRange = (d) => d >= from && d <= to; // 42 days, both ends included
+  const byDate = (a, b) => a.date.localeCompare(b.date);
+  const L = [`# Training log export (${to})`, '', `Level ${levelInfo(totalXp(S)).lvl}, ${streak(S)}-day streak. All weights in ${U()}.`,
+    `Targets: ${S.targets.kcal} kcal, ${S.targets.protein}g protein, ${S.targets.carbs}g carbs, ${S.targets.fat}g fat.`, '', `## Workouts (${from} to ${to})`];
+  for (const x of finished(S).filter((s) => inRange(s.date))) {
     L.push('', `### ${x.date} ${x.dayName}`);
-    for (const e of x.entries) { const done = e.sets.filter((s) => s.done); if (done.length) L.push(`- ${e.name}: ${done.map((s) => `${s.w}x${s.r}`).join(', ')}`); }
+    for (const e of x.entries) { const done = e.sets.filter(validSet); if (done.length) L.push(`- ${e.name}: ${done.map((s) => `${wt(+s.w || 0, x.u)}x${s.r}`).join(', ')}`); }
   }
-  L.push('', '## Personal records', ...S.prs.filter((p) => p.date >= from).map((p) => `- ${p.date} ${p.name}: ${p.w}x${p.r}`));
-  L.push('', '## Bodyweight', ...S.weights.filter((w) => w.date >= from).sort((a, b) => a.date.localeCompare(b.date)).map((w) => `- ${w.date}: ${w.w}`));
-  L.push('', '## Sauna and cold plunge', ...S.recovery.filter((r) => r.date >= from).sort((a, b) => a.date.localeCompare(b.date)).map((r) => `- ${r.date}: ${REC[r.type].label}, ${r.min} min`));
+  L.push('', '## Personal records', ...S.prs.filter((p) => inRange(p.date)).map((p) => `- ${p.date} ${p.name}: ${wt(p.w, p.u)}x${p.r}`));
+  L.push('', '## Bodyweight', ...S.weights.filter((w) => inRange(w.date)).sort(byDate).map((w) => `- ${w.date}: ${wt(w.w, w.u)}`));
+  L.push('', '## Sauna and cold plunge', ...S.recovery.filter((r) => inRange(r.date)).sort(byDate).map((r) => `- ${r.date}: ${REC[r.type].label}, ${r.min} min`));
   L.push('', '## House duties');
-  for (let d = from; d <= today(); d = addDays(d, 1)) { const done = S.choreLog.filter((l) => l.date === d); if (done.length) L.push(`- ${d}: ${done.map((l) => l.name).join(', ')}`); }
+  for (let d = from; d <= to; d = addDays(d, 1)) { const done = S.choreLog.filter((l) => l.date === d); if (done.length) L.push(`- ${d}: ${done.map((l) => l.name).join(', ')}`); }
   L.push('', '## Nutrition by day (kcal / protein / carbs / fat)');
-  for (let d = from; d <= today(); d = addDays(d, 1)) { const t = totals(S, d); if (t.kcal) L.push(`- ${d}: ${t.kcal} / ${t.p} / ${t.c} / ${t.f}`); }
+  for (let d = from; d <= to; d = addDays(d, 1)) { if (mealsOn(S, d).length) { const t = totals(S, d); L.push(`- ${d}: ${t.kcal} / ${t.p} / ${t.c} / ${t.f}`); } }
   return L.join('\n');
 }
 function reviewFood(text) {
-  const items = parseFood(text);
-  if (!items.length) return toast("Couldn't find calories in that text. Copy Claude's whole reply and try again.");
-  ui.sheet = { type: 'review', items };
+  let res;
+  try { res = parseFood(text); } catch { res = { items: [] }; }
+  if (!res.items.length) return toast(res.error || "Couldn't find calories in that text. Copy Claude's whole reply and try again.");
+  openSheet({ type: 'review', items: res.items, note: res.note, date: ui.sheet?.date || foodDate() });
   draw();
 }
-function closeSheet() {
-  if (ui.sheet?.url) URL.revokeObjectURL(ui.sheet.url);
-  ui.sheet = null;
+// Every change of sheet goes through here, so a photo preview is always released when its sheet goes away.
+function openSheet(sh) {
+  if (ui.sheet?.url && ui.sheet !== sh) URL.revokeObjectURL(ui.sheet.url);
+  ui.sheet = sh;
+}
+const closeSheet = () => openSheet(null);
+
+// What a backup holds, for the confirmation before it replaces anything.
+function describe(s, dropped) {
+  const dates = [...s.sessions, ...s.meals, ...s.weights, ...s.recovery, ...s.choreLog].map((x) => x.date).sort();
+  return [`${s.sessions.filter((x) => x.end).length} workouts, ${s.meals.length} food entries, ${s.weights.length} weigh-ins`,
+    `Program: ${s.program.name} (${s.program.days.length} days)`,
+    dates.length ? `Entries from ${dates[0]} to ${dates.at(-1)}` : 'No entries yet',
+    ...(dropped ? [`${dropped} damaged record${dropped > 1 ? 's' : ''} will be left out`] : [])];
+}
+// Parses and checks a backup in full before offering it. Nothing is touched until the user confirms.
+function offerRestore(text, title, yes, done) {
+  let cand;
+  try { cand = normalizeState(JSON.parse(text)); } catch (err) { return toast(err instanceof SyntaxError ? "That file isn't a Trainer backup." : err.message); }
+  openSheet({ type: 'confirm', title, msg: 'It replaces everything currently on this phone. What is here now is kept as an undo copy.', list: describe(cand.state, cand.dropped), yes, run: () => replaceState(cand.state, done) });
+  draw();
+}
+
+const LIMITS = { // settings fields: [lowest, highest, message]
+  'targets.kcal': [1, 20000, 'Enter a calorie target above zero'], 'targets.protein': [1, 2000, 'Enter a protein target above zero'],
+  'targets.carbs': [0, 5000, 'Enter grams of carbs, 0 or more'], 'targets.fat': [0, 2000, 'Enter grams of fat, 0 or more'],
+  'settings.rest': [0, 3600, 'Rest timer: 0 to 3600 seconds'], 'settings.sauna': [0, 7, 'Days per week: 0 to 7'], 'settings.plunge': [0, 7, 'Days per week: 0 to 7'],
+};
+// Settings are committed when the field is left, never while it is half typed, and only if the value is valid.
+function setting(t) {
+  refresh();
+  const [a, b] = t.dataset.bind.split('.');
+  if (t.dataset.bind === 'profile.units') { S.profile.units = t.value === 'kg' ? 'kg' : 'lb'; return commit(); }
+  const lim = LIMITS[t.dataset.bind], n = Math.round(parseFloat(t.value));
+  if (!lim) return;
+  if (!Number.isFinite(n) || n < lim[0] || n > lim[1]) { t.value = S[a][b]; return toast(lim[2]); }
+  S[a][b] = n;
+  t.value = n;
+  commit(false);
 }
 
 const A = {
   tab({ t }) { tab = t; closeSheet(); draw(); window.scrollTo(0, 0); },
+  fuel() { ui.foodDate = null; A.tab({ t: 'food' }); }, // "Fuel today" always opens today
   close() { closeSheet(); draw(); },
 
   // training
   start({ d }) {
-    if (S.active) { tab = 'train'; return draw(); }
+    if (activeSession()) { tab = 'train'; return draw(); }
     const day = S.program.days.find((x) => x.id === d);
     if (!day) return;
-    const ses = { id: uid(), date: today(), dayId: day.id, dayName: day.name, start: Date.now(), end: null, entries: day.exercises.map((e) => {
-      const last = lastEntry(e.name)?.sets.filter((x) => x.done) || [];
-      return { name: e.name, target: `${e.sets} × ${e.reps}`, sets: Array.from({ length: e.sets }, (_, i) => {
-        const p = last[i] || last.at(-1);
-        return { w: p ? p.w : e.weight, r: p ? p.r : parseInt(e.reps) || '', done: false };
+    if (!day.exercises.length) return toast('Add an exercise to this day first');
+    const u = U();
+    const ses = { id: uid(), date: today(), dayId: day.id, dayName: day.name, start: Date.now(), end: null, u, rest: 0, entries: day.exercises.map((e) => {
+      // Pre-fill from the last time this lift was done, unless the plan has been changed since: a new prescription wins.
+      const last = lastEntry(e.name, null, day.id), fromLast = last && last.ses.start > (e.ts || 0);
+      const prev = fromLast ? last.e.sets.filter(validSet) : [];
+      return { name: e.name, target: `${e.sets} × ${e.reps}${e.weight ? ` @ ${wt(e.weight, e.u, u)} ${u}` : ''}`, sets: Array.from({ length: e.sets }, (_, i) => {
+        const p = prev[i] || prev.at(-1);
+        return { id: uid(), w: p ? pre(p.w, last.ses.u, u) : pre(e.weight, e.u, u), r: p ? p.r : parseInt(e.reps) || '', done: false };
       }) };
     }) };
     S.sessions.push(ses);
@@ -440,106 +651,136 @@ const A = {
     window.scrollTo(0, 0);
   },
   tick({ e, s }) {
-    const ses = activeSession(), ent = ses.entries[e], set = ent.sets[s];
-    if (set.done) { set.done = false; return commit(); }
+    const ses = activeSession(), set = ses?.entries[e]?.sets[s];
+    if (!set) return;
+    if (validSet(set)) { set.done = false; return commit(); }
     if (!(set.r > 0)) return toast('Enter your reps first');
+    if (set.w < 0) return toast("Weight can't be negative. Use 0 for bodyweight moves.");
     set.done = true;
     set.ts = Date.now();
-    grant(S, `set:${ses.id}:${e}:${s}`, 5, 'Set logged', true);
-    const score = set.w > 0 ? set.w * (1 + set.r / 30) : set.r * 0.01, k = exKey(ent.name), b = S.best[k];
-    if (!b || score > b.score + 0.001) {
-      if (b && b.sid !== ses.id) {
-        S.prs.push({ date: ses.date, name: ent.name, w: set.w || 0, r: set.r, sid: ses.id });
-        grant(S, `pr:${ses.id}:${e}:${s}`, 50, `Titan slain! PR: ${ent.name} ${set.w ? set.w + '×' : ''}${set.r}`);
-        navigator.vibrate?.([60, 40, 60]);
-      }
-      S.best[k] = { score, w: set.w || 0, r: set.r, date: ses.date, sid: b && b.sid !== ses.id ? 'pr' : ses.id };
-    }
-    ui.restEnd = Date.now() + (+S.settings.rest || 0) * 1000;
-    commit();
+    ses.rest = S.settings.rest > 0 ? Date.now() + S.settings.rest * 1000 : 0;
+    commit(); // XP and any PR are settled from the log, so they follow corrections and unticks
   },
-  skipRest() { ui.restEnd = 0; tickRest(); $('#rest').hidden = true; },
-  addset({ e }) { const sets = activeSession().entries[e].sets, l = sets.at(-1); sets.push({ w: l?.w ?? 0, r: l?.r ?? '', done: false }); commit(); },
-  rmset({ e }) { const sets = activeSession().entries[e].sets; if (!sets.at(-1).done) sets.pop(); else toast('Untick the last set before removing it'); commit(); },
-  addex() { ui.sheet = { type: 'addex' }; draw(); $('#newEx')?.focus(); },
+  skipRest() { const ses = activeSession(); if (ses) { ses.rest = 0; persist(); } drawRest(); },
+  addset({ e }) { const sets = activeSession()?.entries[e]?.sets; if (!sets) return; const l = sets.at(-1); sets.push({ id: uid(), w: l?.w ?? 0, r: l?.r ?? '', done: false }); commit(); },
+  rmset({ e }) { const sets = activeSession()?.entries[e]?.sets; if (!sets) return; if (!validSet(sets.at(-1))) sets.pop(); else toast('Untick the last set before removing it'); commit(); },
+  addex() { openSheet({ type: 'addex' }); draw(); $('#newEx')?.focus(); },
   saveAddex() {
-    const name = $('#newEx').value.trim();
-    if (!name) return;
-    const last = lastEntry(name)?.sets.filter((x) => x.done).at(-1);
-    activeSession().entries.push({ name, target: '', sets: [{ w: last?.w ?? 0, r: last?.r ?? '', done: false }] });
+    const name = $('#newEx').value.trim(), ses = activeSession();
+    if (!name || !ses) return;
+    const last = lastEntry(name, ses.id, ses.dayId), p = last?.e.sets.filter(validSet).at(-1);
+    ses.entries.push({ name, target: '', sets: [{ id: uid(), w: p ? pre(p.w, last.ses.u, ses.u) : 0, r: p?.r ?? '', done: false }] });
     closeSheet(); commit();
   },
   finish() {
     const ses = activeSession();
-    if (!doneSets(ses)) return toast('Tick at least one set first, or discard the workout');
+    if (!ses) return;
+    for (const e of ses.entries) for (const x of e.sets) if (x.done && !validSet(x)) x.done = false; // a ticked set whose numbers were cleared is not a set
+    if (!doneSets(ses)) { toast('Tick at least one set first, or discard the workout'); return commit(); }
     ses.end = Date.now();
+    ses.rest = 0;
     S.active = null;
-    ui.restEnd = 0;
     grant(S, `wo:x:${ses.id}:done`, 50, 'Workout finished');
     commit(false);
     const mine = S.xp.filter((x) => x.key.includes(`:${ses.id}:`));
-    ui.sheet = { type: 'summary', ses, prs: S.prs.filter((p) => p.sid === ses.id).length, xp: mine.reduce((a, x) => a + x.amt, 0) };
+    openSheet({ type: 'summary', ses, prs: S.prs.filter((p) => p.sid === ses.id).length, xp: mine.reduce((a, x) => a + x.amt, 0) });
     draw();
   },
-  discard() { ui.sheet = { type: 'confirm', title: 'Discard this workout?', msg: 'The sets you logged in it will be removed.', yes: 'Discard', run: () => { S.sessions = S.sessions.filter((x) => x.id !== S.active); S.active = null; ui.restEnd = 0; } }; draw(); },
+  discard() { openSheet({ type: 'confirm', title: 'Discard this workout?', msg: 'The sets you logged in it are removed, along with the XP and any records they earned.', yes: 'Discard', run: () => { S.sessions = S.sessions.filter((x) => x.id !== S.active); S.active = null; } }); draw(); },
   confirmYes() { const run = ui.sheet.run; closeSheet(); run(); commit(); },
-  editday({ d }) { ui.sheet = { type: 'editday', day: structuredClone(S.program.days.find((x) => x.id === d)) }; draw(); },
-  addday() { const day = { id: uid(), name: `Day ${S.program.days.length + 1}`, exercises: [{ id: uid(), name: 'New exercise', sets: 3, reps: '8-10', weight: 0 }] }; S.program.days.push(day); save(S); ui.sheet = { type: 'editday', day: structuredClone(day) }; draw(); },
-  edAdd() { readDayForm(); ui.sheet.day.exercises.push({ id: uid(), name: '', sets: 3, reps: '8-10', weight: 0 }); draw(); },
+  editday({ d }) { const day = S.program.days.find((x) => x.id === d); if (!day) return; openSheet({ type: 'editday', day: structuredClone(day) }); draw(); },
+  // A new day is only a draft until Save: closing the sheet leaves the program untouched.
+  addday() { openSheet({ type: 'editday', isNew: true, day: { id: uid(), name: `Day ${S.program.days.length + 1}`, exercises: [{ id: uid(), name: '', sets: 3, reps: '8-10', weight: 0, u: U(), ts: 0 }] } }); draw(); },
+  edAdd() { readDayForm(); ui.sheet.day.exercises.push({ id: uid(), name: '', sets: 3, reps: '8-10', weight: 0, u: U(), ts: 0 }); draw(); },
   edRm({ n }) { readDayForm(); ui.sheet.day.exercises.splice(+n, 1); draw(); },
-  edSave() { readDayForm(); const d = ui.sheet.day, i = S.program.days.findIndex((x) => x.id === d.id); S.program.days[i] = d; S.sample = false; closeSheet(); commit(); },
-  edDelDay() { const id = ui.sheet.day.id; ui.sheet = { type: 'confirm', title: 'Delete this training day?', msg: 'Past workouts stay in your history.', yes: 'Delete', run: () => { S.program.days = S.program.days.filter((x) => x.id !== id); } }; draw(); },
+  edSave() {
+    readDayForm();
+    const d = ui.sheet.day, named = d.exercises.filter((e) => e.name);
+    if (!named.length) return toast('Add at least one exercise with a name');
+    const i = S.program.days.findIndex((x) => x.id === d.id), was = i >= 0 ? S.program.days[i].exercises : [];
+    for (const e of named) { // a changed prescription takes over from the last workout when pre-filling
+      const p = was.find((x) => x.id === e.id);
+      if (!p || p.sets !== e.sets || p.reps !== e.reps || p.weight !== e.weight || p.u !== e.u) e.ts = Date.now();
+    }
+    d.exercises = named;
+    if (i >= 0) S.program.days[i] = d; else S.program.days.push(d);
+    S.sample = false;
+    closeSheet(); commit();
+  },
+  edDelDay() { const id = ui.sheet.day.id; openSheet({ type: 'confirm', title: 'Delete this training day?', msg: 'Past workouts stay in your history.', yes: 'Delete', run: () => { S.program.days = S.program.days.filter((x) => x.id !== id); S.sample = false; } }); draw(); },
 
   // food
-  fday({ n }) { const d = addDays(ui.foodDate, +n); if (d <= today()) ui.foodDate = d; draw(); },
-  snap() { ui.sheet = { type: 'snap', file: null, url: null }; draw(); },
-  manual() { ui.sheet = { type: 'manual' }; draw(); },
+  fday({ n }) { const d = addDays(foodDate(), +n); ui.foodDate = d >= today() ? null : d; draw(); },
+  snap() { openSheet({ type: 'snap', file: null, url: null, date: foodDate() }); draw(); },
+  manual() { openSheet({ type: 'manual', date: foodDate() }); draw(); },
   async share() {
-    const f = ui.sheet.file;
-    try { await navigator.clipboard.writeText(FOOD_PROMPT); } catch { /* the share text still carries it */ }
+    const sh = ui.sheet, f = sh.file;
+    let copied = true;
+    try { await navigator.clipboard.writeText(FOOD_PROMPT); } catch { copied = false; /* the share text still carries it */ }
+    const reveal = () => { if (!copied && ui.sheet === sh) { sh.showPrompt = true; draw(); } };
     if (navigator.canShare?.({ files: [f] })) {
-      try { await navigator.share({ files: [f], text: FOOD_PROMPT }); } catch { /* user closed the share sheet */ }
+      try { await navigator.share({ files: [f], text: FOOD_PROMPT }); } catch (err) {
+        if (err?.name !== 'AbortError') { toast('Sharing failed. Open Claude and attach the photo yourself.'); reveal(); } // AbortError: the user closed the share sheet
+      }
     } else {
-      toast('Sharing is not available here. Request copied: open Claude and attach the photo.');
+      toast(copied ? 'Sharing is not available here. Request copied: open Claude and attach the photo.' : 'Sharing is not available here. Copy the request shown below, then open Claude and attach the photo.');
+      reveal();
       window.open('https://claude.ai/new', '_blank');
     }
   },
   async pasteFood() {
-    try { reviewFood(await navigator.clipboard.readText()); } catch { toast('Paste was blocked. Paste into the box below instead.'); $('#foodText')?.focus(); }
+    let text;
+    try { text = await navigator.clipboard.readText(); } catch { toast('Paste was blocked. Paste into the box below instead.'); return $('#foodText')?.focus(); }
+    reviewFood(text);
   },
   useFoodText() { reviewFood($('#foodText').value); },
-  saveReview() { ui.sheet.items.map((_, i) => readMeal(i)).filter((m) => m.kcal || m.p || m.c || m.f).forEach((m) => addMeal(m, 'claude')); closeSheet(); commit(); toast('Added to your log'); },
-  saveManual() { const m = readMeal(); if (!(m.kcal || m.p || m.c || m.f)) return toast('Enter calories or macros'); addMeal(m, 'manual'); closeSheet(); commit(); },
-  again({ id }) { const m = S.meals.find((x) => x.id === id); if (m) { addMeal(m, 'repeat'); commit(); toast(`Added ${m.name}`); } },
+  saveReview() {
+    const sh = ui.sheet, rows = sh.items.map((_, i) => readMeal(i));
+    if (rows.includes(null)) return toast("Numbers can't be negative");
+    const items = rows.filter(hasFood);
+    if (!items.length) return toast('Enter calories or macros for at least one item');
+    const meal = uid(); // everything from one photo is one meal
+    items.forEach((m) => addMeal(m, 'claude', sh.date, meal));
+    closeSheet(); commit(); toast(`Added to ${prettyDate(sh.date)}`);
+  },
+  saveManual() {
+    const m = readMeal();
+    if (!m) return toast("Numbers can't be negative");
+    if (!hasFood(m)) return toast('Enter calories or macros');
+    addMeal(m, 'manual', ui.sheet.date); closeSheet(); commit();
+  },
+  again({ id }) { const m = S.meals.find((x) => x.id === id); if (m) { addMeal(m, 'repeat', foodDate()); commit(); toast(`Added ${m.name}`); } },
   delmeal({ id }) { S.meals = S.meals.filter((x) => x.id !== id); commit(); },
 
   // recovery
-  rec({ k }) { ui.sheet = { type: 'rec', k }; draw(); },
+  rec({ k }) { openSheet({ type: 'rec', k }); draw(); },
   saveRec() {
-    const k = ui.sheet.k, min = Math.max(0, parseFloat($('#recMin').value) || 0), t = recToday(k);
+    const k = ui.sheet.k, min = parseFloat($('#recMin').value), t = recToday(k);
+    if (!(min > 0) || min > 600) return toast('Enter how many minutes, more than zero');
     if (t) t.min = min; else S.recovery.push({ id: uid(), date: today(), type: k, min });
     grant(S, `rec:${today()}:${k}`, 20, `${REC[k].label} session`);
     closeSheet(); commit();
   },
-  rmRec() { const k = ui.sheet.k; S.recovery = S.recovery.filter((r) => !(r.type === k && r.date === today())); closeSheet(); commit(); },
+  rmRec() { const k = ui.sheet.k; S.recovery = S.recovery.filter((r) => !(r.type === k && r.date === today())); revoke(S, `rec:${today()}:${k}`); closeSheet(); commit(); },
 
   // house duties
   chore({ id }) {
     const c = S.chores.find((x) => x.id === id), d = today();
     if (!c) return;
-    if (choreDone(S, c, d)) { // untick: take the entry and its XP back
-      const wk = c.every === 'week';
-      S.choreLog = S.choreLog.filter((l) => !(l.id === id && (wk ? weekStart(l.date) === weekStart(d) : l.date === d)));
-      S.xp = S.xp.filter((x) => x.key !== choreKey(c, d));
+    const done = choreEntry(S, c, d);
+    if (done) { // untick: take back that one completion and the XP it was paid
+      S.choreLog = S.choreLog.filter((l) => l !== done);
+      revoke(S, done.key);
     } else {
-      S.choreLog.push({ date: d, id, name: c.name, xp: c.xp });
-      grant(S, choreKey(c, d), c.xp, `Duty done: ${c.name}`);
+      const key = choreKey(c, d);
+      S.choreLog.push({ date: d, id, name: c.name, xp: c.xp, every: c.every, key });
+      grant(S, key, c.xp, `Duty done: ${c.name}`);
       navigator.vibrate?.(30);
     }
     commit();
   },
-  addchore() { ui.sheet = { type: 'chore', c: { name: '', xp: 10, every: 'day' } }; draw(); $('#chName')?.focus(); },
-  editchore({ id }) { const c = S.chores.find((x) => x.id === id); if (c) { ui.sheet = { type: 'chore', c: { ...c } }; draw(); } },
+  addchore() { openSheet({ type: 'chore', c: { name: '', xp: 10, every: 'day' } }); draw(); $('#chName')?.focus(); },
+  editchore({ id }) { const c = S.chores.find((x) => x.id === id); if (c) { openSheet({ type: 'chore', c: { ...c } }); draw(); } },
   saveChore() {
     const name = $('#chName').value.trim();
     if (!name) return toast('Give the duty a name');
@@ -553,65 +794,108 @@ const A = {
   // progress
   weigh() {
     const w = parseFloat($('#bw').value);
-    if (!(w > 0)) return toast('Enter your weight');
+    if (!(w > 0) || w > 1500) return toast('Enter your weight');
     S.weights = S.weights.filter((x) => x.date !== today());
-    S.weights.push({ date: today(), w });
+    S.weights.push({ date: today(), w, u: U() });
     grant(S, `bw:${today()}`, 10, 'Weigh-in');
     commit();
   },
 
   // settings
-  copy({ k }) { copyText({ food: FOOD_PROMPT, rule: PROJECT_RULE, program: PROGRAM_PROMPT }[k], 'Copied. Paste it into Claude.'); },
-  async pasteInto({ target }) { try { $('#' + target).value = await navigator.clipboard.readText(); } catch { toast('Paste was blocked. Long-press the box and choose Paste.'); } },
+  async copy({ k }) {
+    const text = { food: FOOD_PROMPT, rule: PROJECT_RULE, program: PROGRAM_PROMPT }[k], sh = ui.sheet;
+    if (await copyText(text, 'Copied. Paste it into Claude.')) return;
+    if (sh?.type === 'snap') { if (ui.sheet === sh) { sh.showPrompt = true; draw(); toast('Could not copy. Select the request shown below instead.'); } }
+    else if (!ui.sheet) showText('Request for Claude', text);
+  },
+  async pasteInto({ target }) { try { ui.progText = $('#' + target).value = await navigator.clipboard.readText(); } catch { toast('Paste was blocked. Long-press the box and choose Paste.'); } },
+  // Nothing is replaced until the whole change has been shown and confirmed, including anything that was skipped.
   importProgram() {
     const j = extractJson($('#progText').value);
     if (!j) return toast("Couldn't read that. Paste Claude's whole reply.");
-    try {
-      S.program = normalizeProgram(j);
+    const said = String(j.units ?? j.unit ?? ''), units = /^k/i.test(said) ? 'kg' : /^(lb|pound)/i.test(said) ? 'lb' : U();
+    let res;
+    try { res = normalizeProgram(j, units, S.program.days); } catch (err) { return toast(err.message); }
+    const p = res.program, t = j.targets && typeof j.targets === 'object' ? j.targets : {}, tg = {};
+    for (const [k, a] of [['kcal', t.kcal ?? t.calories], ['protein', t.protein], ['carbs', t.carbs], ['fat', t.fat]]) if (+a > 0 && +a < 20000) tg[k] = Math.round(+a);
+    const bw = +j.bodyweight > 0 && +j.bodyweight < 1500 && !S.weights.some((w) => w.date === today()) ? +j.bodyweight : 0;
+    const list = [`${p.days.length} training days, ${p.days.reduce((a, d) => a + d.exercises.length, 0)} exercises, weights in ${units}`,
+      `Replaces ${S.program.name} (${S.program.days.length} days). Your workout history stays.`,
+      ...(Object.keys(tg).length ? [`Sets daily targets: ${Object.entries(tg).map(([k, v]) => `${v}${k === 'kcal' ? ' kcal' : 'g ' + k}`).join(', ')}`] : []),
+      ...(bw ? [`Logs today's bodyweight: ${bw} ${units}`] : []), ...res.notes];
+    openSheet({ type: 'confirm', title: `Import ${p.name}?`, msg: res.notes.length ? 'Part of the pasted plan could not be used as written. Check the list before replacing your program.' : 'Check the change before replacing your program.', list, yes: res.notes.length ? 'Import anyway' : 'Import', run: () => {
+      S.program = p;
       S.sample = false;
-      const t = j.targets || {};
-      for (const [k, a] of [['kcal', t.kcal ?? t.calories], ['protein', t.protein], ['carbs', t.carbs], ['fat', t.fat]]) if (+a > 0) S.targets[k] = Math.round(+a);
-      if (+j.bodyweight > 0 && !S.weights.some((w) => w.date === today())) S.weights.push({ date: today(), w: +j.bodyweight });
-      commit();
-      toast(`Imported ${S.program.days.length} training days`);
-      tab = 'train'; draw(); window.scrollTo(0, 0);
-    } catch (err) { toast(err.message); }
+      Object.assign(S.targets, tg);
+      if (bw && !S.weights.some((w) => w.date === today())) S.weights.push({ date: today(), w: bw, u: units });
+      ui.progText = '';
+      tab = 'train';
+      toast(`Imported ${p.days.length} training days`);
+    } });
+    draw();
   },
-  // Escape hatch for a stuck copy: drop the saved app files (not your data) and load fresh from the site.
+  // For a stuck copy: fetch the new version first, and only then reload. The offline copy is never thrown away,
+  // and nothing outside this app is touched.
   async update() {
+    if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return location.reload();
+    if (navigator.onLine === false) return toast("You're offline. Keeping the copy on this phone.");
     toast('Fetching the latest version…');
     try {
-      const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
-      await Promise.all(regs.map((r) => r.unregister()));
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    } catch { /* reload anyway */ }
+      const reg = await navigator.serviceWorker.getRegistration();
+      await reg?.update();
+    } catch { return toast("Couldn't reach the server. Keeping the copy on this phone."); }
+    flush();
     location.replace(location.pathname + '?v=' + Date.now());
   },
   exportMd() { download(`training-log-${today()}.md`, summaryMd(), 'text/markdown'); },
   exportJson() { download(`trainer-backup-${today()}.json`, JSON.stringify(S), 'application/json'); },
-  reset() { ui.sheet = { type: 'confirm', title: 'Erase everything?', msg: 'All workouts, food logs, XP and your program are deleted from this phone. Export a backup first if you might want them.', yes: 'Erase', run: () => { S = defaults(); } }; draw(); },
+  reset() { openSheet({ type: 'confirm', title: 'Erase everything?', msg: 'All workouts, food logs, XP and your program are removed. Export a backup first if you might want them.', yes: 'Erase', run: () => replaceState(defaults(), 'Erased.') }); draw(); },
+  undoReplace() { offerRestore(stashed(), 'Bring back the previous log?', 'Bring it back', 'Previous log is back.'); },
+  dropUndo() { openSheet({ type: 'confirm', title: 'Delete the undo copy?', msg: 'The log that was replaced by your last restore or erase is removed for good. Your current log is not affected.', yes: 'Delete', run: dropStash }); draw(); },
+  retrySave() { persist(); toast(ui.unsaved ? 'Still not saving. Export a backup.' : 'Saved.'); },
+
+  // recovery screen
+  retryLoad() { location.reload(); },
+  saveRaw() { download(`trainer-saved-data-${today()}.txt`, ui.recovery?.raw ?? '', 'text/plain'); },
+  fresh() { openSheet({ type: 'confirm', title: 'Start fresh?', msg: 'Trainer starts again with an empty log. Download the saved data first if you have not: it may still be repairable.', yes: 'Start fresh', run: () => replaceState(defaults(), 'Started fresh.') }); draw(); },
 };
 
 // ---------- events ----------
+const NAV = new Set(['tab', 'fuel', 'close']); // safe to run on a screen that turned out to be out of date
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-a]');
   if (!el || el.disabled) return;
   if (el.tagName === 'A') ev.preventDefault();
   if (el.matches('section[data-a]') && ev.target.closest('button,input,a')) return;
-  A[el.dataset.a]?.(el.dataset);
+  const name = el.dataset.a;
+  flush();
+  // Another tab changed the log: this screen was showing old data, so show the new data instead of acting on the old.
+  if (refresh() && (ui.recovery || (!ui.sheet && !NAV.has(name)))) { draw(); return toast(OTHER_TAB); }
+  ui.keepFocus = ev.detail === 0; // keyboard activation keeps its place; a tap must not reopen the on-screen keyboard
+  try { A[name]?.(el.dataset); } finally { ui.keepFocus = true; }
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && ui.sheet) { ev.preventDefault(); return A.close(); }
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches?.('section[data-a]')) { ev.preventDefault(); ev.target.click(); } // cards that act as links
 });
 
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.dataset.i) { // live set fields: saved as you type, no redraw
+    if (refresh()) { draw(); return toast(OTHER_TAB); }
     const set = activeSession()?.entries[t.dataset.e]?.sets[t.dataset.s];
-    if (set) { set[t.dataset.i] = t.value === '' ? '' : parseFloat(t.value); save(S); }
-  } else if (t.dataset.bind) {
-    const [a, b] = t.dataset.bind.split('.');
-    S[a][b] = t.type === 'number' ? Math.max(0, parseFloat(t.value) || 0) : t.value;
-    save(S);
-  }
+    if (!set) return;
+    const v = parseFloat(t.value);
+    set[t.dataset.i] = Number.isFinite(v) ? v : '';
+    if (!set.done) return saveSoon();
+    commit(false); // a ticked set was corrected: settle its XP and any record now
+    const ok = validSet(set), row = t.closest('.set');
+    row.classList.toggle('done', ok);
+    $('.tick', row).setAttribute('aria-pressed', ok);
+  } else if (t.dataset.bind === 'profile.name') { refresh(); S.profile.name = t.value; saveSoon(); }
+  else if (t.id === 'progText') ui.progText = t.value;
+  else if (t.id === 'foodText' && ui.sheet) ui.sheet.text = t.value;
 });
 
 document.addEventListener('change', (ev) => {
@@ -622,26 +906,36 @@ document.addEventListener('change', (ev) => {
     ui.sheet.url = URL.createObjectURL(t.files[0]);
     draw();
   } else if (t.id === 'chartEx') { ui.chartEx = t.value; draw(); }
-  else if (t.dataset.bind === 'profile.units') draw();
+  else if (t.dataset.bind && t.dataset.bind !== 'profile.name') setting(t);
   else if (t.id === 'restore' && t.files[0]) {
-    t.files[0].text().then((txt) => {
-      const j = JSON.parse(txt);
-      if (!j.program || !Array.isArray(j.sessions)) throw new Error();
-      ui.sheet = { type: 'confirm', title: 'Restore this backup?', msg: 'It replaces everything currently on this phone.', yes: 'Restore', run: () => { save(j); S = load(); } };
-      draw();
-    }).catch(() => toast("That file isn't a trainer backup"));
+    t.files[0].text().then((txt) => offerRestore(txt, 'Restore this backup?', 'Restore', 'Backup restored.'), () => toast('Could not read that file.'));
+    t.value = '';
   }
 });
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !ui.sheet && tab !== 'settings') commit(); });
+// Coming back to the front: pick up anything another tab saved, then settle rewards for the current day.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return flush();
+  const changed = refresh();
+  if (ui.recovery) return draw();
+  if (ui.sheet) { if (changed) ui.stale = true; return; }
+  commit(tab !== 'settings' || changed);
+});
+window.addEventListener('pagehide', flush);
+window.addEventListener('storage', (ev) => {
+  if (ev.storageArea !== localStorage || ui.unsaved || ui.recovery || !foreignWrite(ev)) return;
+  adopt();
+  redrawSoon();
+});
 
 navigator.storage?.persist?.();
-// Updates: check for a new version at launch and whenever the app comes back to the front, and reload once it is ready.
+// Updates: check for a new version at launch and whenever the app comes back to the front. Once it is ready the page
+// reloads, but only when no sheet is open and nothing is being typed (see tick), so a draft is never thrown away.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
   });
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) ui.reload = true; });
 }
 commit();

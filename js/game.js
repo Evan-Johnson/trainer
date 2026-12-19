@@ -1,5 +1,5 @@
 // XP, levels, quests, weekly challenges and achievements.
-import { today, addDays, weekStart } from './store.js';
+import { today, addDays, weekStart, dstr, exKey, conv, validSet } from './store.js';
 
 // Rank ladder: [level reached, rank]. Cadet at the bottom, the elite squad near the top.
 export const RANKS = [[1, 'Cadet Recruit'], [3, 'Cadet'], [6, 'Top-Ten Graduate'], [9, 'Garrison Soldier'], [13, 'Scout'], [17, 'Veteran Scout'], [21, 'Team Leader'], [25, 'Squad Leader'], [30, 'Elite Squad'], [40, "Humanity's Strongest"]];
@@ -9,7 +9,7 @@ export const totalXp = (s) => s.xp.reduce((a, x) => a + x.amt, 0);
 export const xpOn = (s, date) => s.xp.filter((x) => x.date === date).reduce((a, x) => a + x.amt, 0);
 
 export function levelInfo(xp) {
-  let lvl = 1, cur = xp;
+  let lvl = 1, cur = Math.max(0, xp);
   while (cur >= need(lvl)) { cur -= need(lvl); lvl++; }
   const rank = RANKS.findLastIndex((r) => lvl >= r[0]);
   const nx = RANKS[rank + 1];
@@ -18,29 +18,54 @@ export function levelInfo(xp) {
 
 const pending = []; // grants waiting to be shown as toasts
 export const takePending = () => pending.splice(0);
-export const hasKey = (s, key) => s.xp.some((x) => x.key === key);
 
-// Idempotent: a key is only ever paid once.
-export function grant(s, key, amt, why, silent = false) {
+// Ledger keys, indexed so that a lookup does not scan the whole history. Rebuilt whenever the ledger is replaced or resized.
+let idx = { arr: null, len: -1, set: new Set() };
+const keys = (s) => {
+  if (idx.arr !== s.xp || idx.len !== s.xp.length) idx = { arr: s.xp, len: s.xp.length, set: new Set(s.xp.map((x) => x.key)) };
+  return idx.set;
+};
+export const hasKey = (s, key) => keys(s).has(key);
+
+// Idempotent: a key is only ever paid once. o: {silent, date, kind}
+export function grant(s, key, amt, why, o = {}) {
   if (hasKey(s, key)) return false;
-  s.xp.push({ ts: Date.now(), date: today(), amt, why, key });
-  if (!silent) pending.push({ amt, why });
+  s.xp.push({ ts: Date.now(), date: o.date || today(), amt, why, key });
+  idx.set.add(key);
+  idx.len = s.xp.length;
+  if (!o.silent) pending.push({ amt, why, kind: o.kind });
+  return true;
+}
+
+// Takes a grant back. `which` is one key, or a test run against every key.
+export function revoke(s, which) {
+  if (typeof which === 'string' && !hasKey(s, which)) return false;
+  const gone = typeof which === 'function' ? which : (k) => k === which;
+  const kept = s.xp.filter((x) => !gone(x.key));
+  if (kept.length === s.xp.length) return false;
+  s.xp = kept;
   return true;
 }
 
 // ---- stats ----
 export const mealsOn = (s, d) => s.meals.filter((m) => m.date === d);
+// Items saved together from one photo are one meal.
+export const mealCount = (list) => new Set(list.map((m) => m.meal || m.id)).size;
 export const totals = (s, d) => mealsOn(s, d).reduce((a, m) => ({ kcal: a.kcal + m.kcal, p: a.p + m.p, c: a.c + m.c, f: a.f + m.f }), { kcal: 0, p: 0, c: 0, f: 0 });
 export const finished = (s) => s.sessions.filter((x) => x.end);
-export const doneSets = (ses) => ses.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);
-export const volume = (ses) => ses.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).reduce((b, x) => b + (x.w || 0) * (x.r || 0), 0), 0);
+export const doneSets = (ses) => ses.entries.reduce((a, e) => a + e.sets.filter(validSet).length, 0);
+// In the session's own unit (ses.u).
+export const volume = (ses) => ses.entries.reduce((a, e) => a + e.sets.filter(validSet).reduce((b, x) => b + (+x.w || 0) * x.r, 0), 0);
 const setsOn = (s, d) => s.sessions.filter((x) => x.date === d).reduce((a, x) => a + doneSets(x), 0);
-const dayActive = (s, d) => s.sessions.some((x) => x.date === d && doneSets(x)) || s.meals.some((m) => m.date === d) || s.weights.some((w) => w.date === d) || s.recovery.some((r) => r.date === d);
 
+// Days with a logged set, meal, weigh-in or recovery session count toward the streak.
 export function streak(s) {
+  const days = new Set();
+  for (const x of s.sessions) if (doneSets(x)) days.add(x.date);
+  for (const k of ['meals', 'weights', 'recovery']) for (const x of s[k]) days.add(x.date);
   let d = today(), n = 0;
-  if (!dayActive(s, d)) d = addDays(d, -1);
-  while (dayActive(s, d)) { n++; d = addDays(d, -1); }
+  if (!days.has(d)) d = addDays(d, -1);
+  while (days.has(d)) { n++; d = addDays(d, -1); }
   return n;
 }
 
@@ -49,21 +74,69 @@ export const recDays = (s, type, days) => new Set(s.recovery.filter((r) => r.typ
 
 export function weekDays(ws = weekStart()) { return Array.from({ length: 7 }, (_, i) => addDays(ws, i)); }
 
+// ---- personal records ----
+// Compared in kilograms so that lifts logged in either unit line up. Unweighted sets rank by reps, below any weighted set.
+const score = (x, u) => (x.w > 0 ? conv(x.w, u, 'kg') * (1 + x.r / 30) : x.r * 0.01);
+
+// Bests and PRs are worked out from the sets that are actually in the log, never stored separately, so correcting,
+// unticking or discarding a set also corrects the record. The first session with a lift sets its baseline; after that
+// a session earns at most one PR per lift, for its best set, if that beats every earlier session.
+export function records(s) {
+  const best = {}, prs = [];
+  for (const ses of s.sessions) {
+    const top = {};
+    for (const e of ses.entries) for (const x of e.sets) {
+      if (!validSet(x)) continue;
+      const k = exKey(e.name), sc = score(x, ses.u);
+      if (!top[k] || sc > top[k].score) top[k] = { score: sc, w: +x.w || 0, r: x.r, u: ses.u, date: ses.date, sid: ses.id, name: e.name };
+    }
+    for (const [k, t] of Object.entries(top)) {
+      const b = best[k];
+      if (b && t.score > b.score + 0.001) prs.push({ date: t.date, name: t.name, w: t.w, r: t.r, u: t.u, sid: t.sid, k });
+      if (!b || t.score > b.score + 0.001) best[k] = t;
+    }
+  }
+  return { best, prs };
+}
+
+// Brings the ledger in line with the workout log: XP for sets, PRs and finished workouts exists exactly while the thing it paid for does.
+function reconcile(s) {
+  const { best, prs } = records(s);
+  s.best = best;
+  s.prs = prs;
+  const due = new Map(); // key -> [amount, reason, options]
+  for (const x of s.sessions) for (const e of x.entries) for (const y of e.sets) if (validSet(y)) due.set(`set:${x.id}:${y.id}`, [5, 'Set logged', { silent: true, date: x.date }]);
+  for (const p of prs) due.set(`pr:${p.sid}:${p.k}`, [50, `Titan slain! PR: ${p.name} ${p.w ? p.w + '×' : ''}${p.r}`, { silent: p.sid !== s.active, date: p.date, kind: 'pr' }]);
+  const ended = new Set(s.sessions.filter((x) => x.end).map((x) => `wo:x:${x.id}:done`));
+  revoke(s, (k) => (/^(set|pr):/.test(k) && !due.has(k)) || (k.startsWith('wo:x:') && !ended.has(k)));
+  for (const [k, [amt, why, o]] of due) grant(s, k, amt, why, o);
+}
+
 // ---- house duties ----
 const weekly = (c) => c.every === 'week';
-export const choreDone = (s, c, d = today()) => s.choreLog.some((l) => l.id === c.id && (weekly(c) ? weekStart(l.date) === weekStart(d) : l.date === d));
-export const choreKey = (c, d = today()) => `chore:${weekly(c) ? weekStart(d) : d}:${c.id}`;
+// A completion only counts for the cadence it was ticked under, so changing a duty between daily and weekly
+// starts it fresh and leaves the earlier completions, and their XP, as they were.
+export const choreEntry = (s, c, d = today()) => s.choreLog.findLast((l) => l.id === c.id && l.every === c.every && (weekly(c) ? weekStart(l.date) === weekStart(d) : l.date === d));
+export const choreDone = (s, c, d = today()) => !!choreEntry(s, c, d);
+export const choreKey = (c, d = today()) => (weekly(c) ? `chore:w:${weekStart(d)}:${c.id}` : `chore:${d}:${c.id}`);
 export const dailyChores = (s) => s.chores.filter((c) => !weekly(c));
 export const weeklyChores = (s) => s.chores.filter(weekly);
-export const choresDoneOn = (s, d) => dailyChores(s).filter((c) => choreDone(s, c, d)).length;
-// True when every daily duty was done on that day.
-export const choresClear = (s, d = today()) => { const n = dailyChores(s).length; return n > 0 && choresDoneOn(s, d) === n; };
+// Past days report what was done at the time; today is measured against the current list.
+export const choresDoneOn = (s, d) => (d < today() ? s.choreLog.filter((l) => l.date === d && l.every === 'day').length : dailyChores(s).filter((c) => choreDone(s, c, d)).length);
+// True when every daily duty was done on that day. A past day keeps the result it had (its inspection grant),
+// whatever duties have been added or removed since.
+export const choresClear = (s, d = today()) => {
+  if (d < today()) return hasKey(s, `chall:${d}`);
+  const n = dailyChores(s).length;
+  return n > 0 && choresDoneOn(s, d) === n;
+};
 
 // ---- daily quests ----
+const hitProtein = (s, d) => s.targets.protein > 0 && mealsOn(s, d).length > 0 && totals(s, d).p >= s.targets.protein;
 const QUESTS = {
-  protein: { t: 'Hit your protein target', xp: 40, p: (s, d) => [Math.round(totals(s, d).p), s.targets.protein], unit: 'g' },
-  kcal: { t: 'Land within 10% of your calories', xp: 40, p: (s, d) => { const k = totals(s, d).kcal, t = s.targets.kcal; return [k >= t * 0.9 && k <= t * 1.1 ? 1 : 0, 1]; } },
-  meals: { t: 'Log 3 meals', xp: 30, p: (s, d) => [mealsOn(s, d).length, 3] },
+  protein: { t: 'Hit your protein target', xp: 40, p: (s, d) => [s.targets.protein > 0 ? Math.round(totals(s, d).p) : 0, Math.max(1, s.targets.protein)], unit: 'g' },
+  kcal: { t: 'Land within 10% of your calories', xp: 40, p: (s, d) => { const k = totals(s, d).kcal, t = s.targets.kcal; return [t > 0 && mealsOn(s, d).length && k >= t * 0.9 && k <= t * 1.1 ? 1 : 0, 1]; } },
+  meals: { t: 'Log 3 meals', xp: 30, p: (s, d) => [mealCount(mealsOn(s, d)), 3] },
   workout: { t: 'Finish a workout', xp: 50, p: (s, d) => [finished(s).filter((x) => x.date === d).length, 1] },
   sets: { t: 'Log 12 sets', xp: 40, p: (s, d) => [setsOn(s, d), 12] },
   weigh: { t: 'Log your bodyweight', xp: 20, p: (s, d) => [s.weights.some((w) => w.date === d) ? 1 : 0, 1] },
@@ -85,11 +158,12 @@ export function weeklyChallenges(s, ws = weekStart()) {
   const days = weekDays(ws);
   const defs = [
     { id: 'w4', t: 'Finish 4 workouts', xp: 200, cur: finished(s).filter((x) => days.includes(x.date)).length, goal: 4 },
-    { id: 'p5', t: 'Hit protein on 5 days', xp: 200, cur: days.filter((d) => totals(s, d).p >= s.targets.protein).length, goal: 5 },
+    { id: 'p5', t: 'Hit protein on 5 days', xp: 200, cur: days.filter((d) => hitProtein(s, d)).length, goal: 5 },
     { id: 'pr', t: 'Slay a titan (set a PR)', xp: 150, cur: s.prs.filter((p) => days.includes(p.date)).length, goal: 1 },
     { id: 'log6', t: 'Log food on 6 days', xp: 150, cur: days.filter((d) => mealsOn(s, d).length).length, goal: 6 },
   ];
-  const sg = Math.round(+s.settings.sauna) || 0, pg = Math.round(+s.settings.plunge) || 0;
+  const goalDays = (v) => Math.min(7, Math.max(0, Math.round(+v) || 0));
+  const sg = goalDays(s.settings.sauna), pg = goalDays(s.settings.plunge);
   if (sg > 0) defs.push({ id: 'sauna', t: `Sauna on ${sg} day${sg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'sauna', days), goal: sg });
   if (dailyChores(s).length) defs.push({ id: 'ch5', t: 'Clear every daily duty on 5 days', xp: 150, cur: days.filter((d) => choresClear(s, d)).length, goal: 5 });
   if (pg > 0) defs.push({ id: 'plunge', t: `Cold plunge on ${pg} day${pg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'plunge', days), goal: pg });
@@ -97,7 +171,8 @@ export function weeklyChallenges(s, ws = weekStart()) {
 }
 
 // ---- achievements ----
-const totalVolume = (s) => s.sessions.reduce((a, x) => a + volume(x), 0);
+// Counted in pounds whatever unit is displayed, so the thresholds mean the same thing after a unit switch.
+const totalVolume = (s) => s.sessions.reduce((a, x) => a + conv(volume(x), x.u, 'lb'), 0);
 export const ACHIEVEMENTS = [
   { id: 'first', icon: '🏁', t: 'Enlisted', d: 'Finish your first workout', test: (s) => finished(s).length >= 1 },
   { id: 'w10', icon: '🔟', t: 'Basic Training', d: 'Finish 10 workouts', test: (s) => finished(s).length >= 10 },
@@ -107,10 +182,10 @@ export const ACHIEVEMENTS = [
   { id: 's30', icon: '🌋', t: 'Beyond the Walls', d: '30-day streak', test: (s) => streak(s) >= 30 },
   { id: 'pr1', icon: '📈', t: 'First Kill', d: 'Slay your first titan (set a PR)', test: (s) => s.prs.length >= 1 },
   { id: 'pr10', icon: '🚀', t: 'Titan Slayer', d: 'Slay 10 titans (10 PRs)', test: (s) => s.prs.length >= 10 },
-  { id: 'v100', icon: '🪨', t: 'Boulder Carrier', d: 'Lift 100,000 total', test: (s) => totalVolume(s) >= 1e5 },
-  { id: 'v1m', icon: '🏔️', t: 'Gate Sealer', d: 'Lift 1,000,000 total', test: (s) => totalVolume(s) >= 1e6 },
-  { id: 'm50', icon: '🍽️', t: 'Rations Officer', d: 'Log 50 meals', test: (s) => s.meals.length >= 50 },
-  { id: 'p7', icon: '🥩', t: 'Well Supplied', d: 'Hit protein 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (totals(s, addDays(today(), -i)).p < s.targets.protein) return false; return true; } },
+  { id: 'v100', icon: '🪨', t: 'Boulder Carrier', d: 'Lift 100,000 lb total', test: (s) => totalVolume(s) >= 1e5 },
+  { id: 'v1m', icon: '🏔️', t: 'Gate Sealer', d: 'Lift 1,000,000 lb total', test: (s) => totalVolume(s) >= 1e6 },
+  { id: 'm50', icon: '🍽️', t: 'Rations Officer', d: 'Log 50 meals', test: (s) => mealCount(s.meals) >= 50 },
+  { id: 'p7', icon: '🥩', t: 'Well Supplied', d: 'Hit protein 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!hitProtein(s, addDays(today(), -i))) return false; return true; } },
   { id: 'sa1', icon: '♨️', t: 'First Steam', d: 'Log your first sauna', test: (s) => recDays(s, 'sauna') >= 1 },
   { id: 'sa10', icon: '🔥', t: 'Furnace Veteran', d: 'Sauna on 10 days', test: (s) => recDays(s, 'sauna') >= 10 },
   { id: 'sa50', icon: '🌡️', t: 'Forged in Heat', d: 'Sauna on 50 days', test: (s) => recDays(s, 'sauna') >= 50 },
@@ -124,18 +199,28 @@ export const ACHIEVEMENTS = [
   { id: 'l10', icon: '🗡️', t: 'Elite Squad', d: 'Reach the Elite Squad (level 30)', test: (s) => levelInfo(totalXp(s)).lvl >= 30 },
 ];
 
-// Pays out anything newly completed. Called after every change.
+// Settles rewards against the log. Called after every change.
+// Anything belonging to the current period stays provisional: today's orders and inspection bonus, this week's
+// missions and badges unlocked today are paid when their condition is met and taken back if an undo, a correction
+// or a discarded workout means it no longer is. Once the day or week has passed, what was earned is permanent.
 export function evaluate(s) {
   const d = today();
+  reconcile(s);
+  const settle = (ok, key, amt, why) => (ok ? grant(s, key, amt, why) : revoke(s, key));
   const qs = dailyQuests(s, d);
-  for (const q of qs) if (q.cur >= q.goal) grant(s, q.key, q.xp, `Order: ${q.t}`);
-  if (qs.every((q) => hasKey(s, q.key))) grant(s, `qall:${d}`, 50, 'All daily orders complete');
-  if (choresClear(s, d)) grant(s, `chall:${d}`, 30, 'Inspection passed: all daily duties done');
-  for (const c of weeklyChallenges(s)) if (c.cur >= c.goal) grant(s, c.key, c.xp, `Mission: ${c.t}`);
+  for (const q of qs) settle(q.cur >= q.goal, q.key, q.xp, `Order: ${q.t}`);
+  settle(qs.every((q) => hasKey(s, q.key)), `qall:${d}`, 50, 'All daily orders complete');
+  settle(choresClear(s, d), `chall:${d}`, 30, 'Inspection passed: all daily duties done');
+  for (const c of weeklyChallenges(s)) settle(c.cur >= c.goal, c.key, c.xp, `Mission: ${c.t}`);
   for (const a of ACHIEVEMENTS) {
-    if (!s.ach[a.id] && a.test(s)) {
+    if (s.ach[a.id] && dstr(new Date(s.ach[a.id])) !== d) continue; // earned on an earlier day: permanent
+    const ok = a.test(s);
+    if (!s.ach[a.id] && ok) {
       s.ach[a.id] = Date.now();
       grant(s, `a:${a.id}`, 100, `${a.icon} ${a.t} unlocked`);
+    } else if (s.ach[a.id] && !ok) {
+      delete s.ach[a.id];
+      revoke(s, `a:${a.id}`);
     }
   }
 }
