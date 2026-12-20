@@ -71,6 +71,10 @@ textarea { margin: 8px 0; resize: vertical; }
 .tick { height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); color: var(--muted); font-size: 20px; font-weight: 800; cursor: pointer; }
 .set.done .tick { background: var(--cloak); border-color: var(--cloak); color: var(--cloak-ink); }
 .set.done input { border-color: var(--cloak); background: #1b2119; }
+.set.done.short .tick { background: #8a6d1f; border-color: #8a6d1f; color: #f6e9bf; }
+.set.done.short input { border-color: #8a6d1f; background: #231d10; }
+.set.done.miss .tick { background: var(--danger); border-color: var(--danger); color: #fbe3df; }
+.set.done.miss input { border-color: var(--danger); background: #251513; }
 .rest { position: sticky; top: calc(var(--sat) + 6px); z-index: 5; display: flex; align-items: center; justify-content: center; gap: 12px; background: #1b2119; border: 1px solid var(--cloak); border-radius: 14px; padding: 6px 12px; font-size: 17px; }
 .rest[hidden], #tabs[hidden] { display: none; }
 .rest b { font-variant-numeric: tabular-nums; font-size: 22px; }

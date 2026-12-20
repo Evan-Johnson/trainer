@@ -23,6 +23,8 @@ const VERSION = '1.7';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
+// How a ticked set did against the bottom of its rep goal ("3 × 11-15" -> 11): under it is 'short', more than 3 under is 'miss'.
+const shortBy = (e, x) => { const low = +(/×\s*(\d+)/.exec(e.target || '')?.[1] || 0); return !low || x.r >= low ? '' : x.r < low - 3 ? 'miss' : 'short'; };
 const PROGRAM_PROMPT = 'Write out my current training program with my current working weights as ONLY a JSON code block and no other text, in exactly this shape: {"name":"Program name","units":"lb","targets":{"kcal":2400,"protein":180,"carbs":240,"fat":75},"bodyweight":185,"days":[{"name":"Push","exercises":[{"name":"Bench Press","sets":3,"reps":"6-8","weight":185}]}]} Include every training day and every exercise. "units" is "lb" or "kg" and applies to every weight and to bodyweight. "weight" is the load I am currently using (0 for bodyweight moves). "targets" are my current daily calorie and macro targets, and "bodyweight" is my latest weigh-in.';
 
 // ---------- helpers ----------
@@ -220,7 +222,7 @@ function vSession(ses) {
     return `<section class="card"><div class="row between"><h2>${esc(e.name)}</h2><span class="muted small">${esc(e.target || '')}</span></div>
       <div class="muted small">${esc(lastTxt)}</div>
       <div class="set-head"><span></span><span>${ses.u}</span><span></span><span>reps</span><span></span></div>
-      ${e.sets.map((x, si) => { const ok = validSet(x); return `<div class="set ${ok ? 'done' : ''}"><span class="n">${si + 1}</span>
+      ${e.sets.map((x, si) => { const ok = validSet(x); return `<div class="set ${ok ? 'done' : ''} ${ok ? shortBy(e, x) : ''}"><span class="n">${si + 1}</span>
         <input type="number" inputmode="decimal" step="any" min="0" value="${x.w ?? ''}" data-i="w" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} weight">
         <span class="x">×</span>
         <input type="number" inputmode="numeric" min="0" value="${x.r ?? ''}" data-i="r" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} reps">
@@ -892,6 +894,9 @@ document.addEventListener('input', (ev) => {
     commit(false); // a ticked set was corrected: settle its XP and any record now
     const ok = validSet(set), row = t.closest('.set');
     row.classList.toggle('done', ok);
+    const g = ok ? shortBy(activeSession().entries[t.dataset.e], set) : '';
+    row.classList.toggle('short', g === 'short');
+    row.classList.toggle('miss', g === 'miss');
     $('.tick', row).setAttribute('aria-pressed', ok);
   } else if (t.dataset.bind === 'profile.name') { refresh(); S.profile.name = t.value; saveSoon(); }
   else if (t.id === 'progText') ui.progText = t.value;
