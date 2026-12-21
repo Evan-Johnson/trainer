@@ -33,7 +33,7 @@ export function grant(s, key, amt, why, o = {}) {
   s.xp.push({ ts: Date.now(), date: o.date || today(), amt, why, key });
   idx.set.add(key);
   idx.len = s.xp.length;
-  if (!o.silent) pending.push({ amt, why, kind: o.kind });
+  if (!o.silent) pending.push({ amt, why, kind: o.kind, name: o.name });
   return true;
 }
 
@@ -99,6 +99,13 @@ export function records(s) {
   return { best, prs };
 }
 
+// A lift levels up when every prescribed set reaches the top of its rep goal: "4 × 11-15" needs 4 ticked sets of 15 or more.
+// Exercises added mid-workout, and goals with no number in them, have nothing to reach.
+export function leveled(e) {
+  const m = /^(\d+) × ([^@]*)/.exec(e.target || ''), top = +(m?.[2].match(/\d+/g)?.at(-1) || 0);
+  return !!top && e.sets.filter((x) => validSet(x) && x.r >= top).length >= +m[1];
+}
+
 // Brings the ledger in line with the workout log: XP for sets, PRs and finished workouts exists exactly while the thing it paid for does.
 function reconcile(s) {
   const { best, prs } = records(s);
@@ -107,8 +114,9 @@ function reconcile(s) {
   const due = new Map(); // key -> [amount, reason, options]
   for (const x of s.sessions) for (const e of x.entries) for (const y of e.sets) if (validSet(y)) due.set(`set:${x.id}:${y.id}`, [5, 'Set logged', { silent: true, date: x.date }]);
   for (const p of prs) due.set(`pr:${p.sid}:${p.k}`, [50, `Titan slain! PR: ${p.name} ${p.w ? p.w + '×' : ''}${p.r}`, { silent: p.sid !== s.active, date: p.date, kind: 'pr' }]);
+  for (const x of s.sessions) for (const e of x.entries) if (leveled(e)) due.set(`lvl:${x.id}:${exKey(e.name)}`, [40, `${e.name} leveled up!`, { silent: x.id !== s.active, date: x.date, kind: 'lvl', name: e.name }]);
   const ended = new Set(s.sessions.filter((x) => x.end).map((x) => `wo:x:${x.id}:done`));
-  revoke(s, (k) => (/^(set|pr):/.test(k) && !due.has(k)) || (k.startsWith('wo:x:') && !ended.has(k)));
+  revoke(s, (k) => (/^(set|pr|lvl):/.test(k) && !due.has(k)) || (k.startsWith('wo:x:') && !ended.has(k)));
   for (const [k, [amt, why, o]] of due) grant(s, k, amt, why, o);
 }
 

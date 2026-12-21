@@ -20,6 +20,9 @@ a { color: var(--accent); }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; margin: 12px 0; }
 .card.next { border-color: var(--accent); }
+.card.lvl { border-color: var(--gold); background: linear-gradient(180deg, #2b2413, var(--card) 70%); box-shadow: 0 0 0 1px var(--gold), 0 0 22px rgba(230, 207, 154, 0.25); }
+.lvlup { display: none; margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: var(--gold); color: var(--accent-ink); font-weight: 800; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; text-align: center; }
+.card.lvl .lvlup, .lvlup.show { display: block; animation: pop 0.3s ease-out; }
 .note { background: #272114; border: 1px solid #5a4a26; color: #ecdcae; border-radius: 14px; padding: 12px 14px; margin: 12px 0; font-size: 14px; }
 .pill { background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; }
 

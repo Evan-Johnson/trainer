@@ -1,5 +1,5 @@
 import { load, save, changedElsewhere, foreignWrite, stash, stashed, dropStash, normalizeState, defaults, uid, today, addDays, prettyDate, normalizeProgram, extractJson, parseFood, exKey, conv, validSet, MAX_SETS } from './store.js';
-import { levelInfo, totalXp, xpOn, grant, revoke, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreEntry, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume } from './game.js';
+import { levelInfo, totalXp, xpOn, grant, revoke, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreEntry, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume, leveled } from './game.js';
 
 const boot = load();
 let S = boot.state;
@@ -19,7 +19,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.8';
+const VERSION = '1.9';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
@@ -114,7 +114,7 @@ function commit(render = true) {
   evaluate(S);
   persist();
   let pr = false;
-  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; }
+  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; if (g.kind === 'lvl') liftUp(g.name); }
   if (pr) navigator.vibrate?.([60, 40, 60]);
   const li = levelInfo(totalXp(S)); // compared with the last committed level, so XP granted before this call counts too
   if (li.lvl > ui.li.lvl) levelUp(li, li.rank > ui.li.rank);
@@ -137,6 +137,15 @@ function replaceState(next, done) {
   tab = 'home';
   toast(undo ? `${done} Undo is in Settings.` : done);
   return true;
+}
+
+function liftUp(name) {
+  const el = document.createElement('div');
+  el.className = 'levelup';
+  el.innerHTML = `<div><div class="lu-small">LIFT LEVELED UP</div><div class="lu-num">⬆</div><div class="lu-title">${esc(name)}</div><div class="muted small">Every set at the top. Add weight next time.</div></div>`;
+  document.body.append(el);
+  navigator.vibrate?.([80, 60, 160]);
+  setTimeout(() => el.remove(), 2400);
 }
 
 function levelUp(li, promoted) {
@@ -219,7 +228,8 @@ function vSession(ses) {
   ${ses.entries.map((e, ei) => {
     const last = lastEntry(e.name, ses.id, ses.dayId);
     const lastTxt = last ? 'Last: ' + last.e.sets.filter(validSet).map((x) => `${wt(+x.w || 0, last.ses.u, ses.u)}×${x.r}`).join(', ') : 'First time logging this';
-    return `<section class="card"><div class="row between"><h2>${esc(e.name)}</h2><span class="muted small">${esc(e.target || '')}</span></div>
+    return `<section class="card ${leveled(e) ? 'lvl' : ''}"><div class="row between"><h2>${esc(e.name)}</h2><span class="muted small">${esc(e.target || '')}</span></div>
+      <div class="lvlup">⬆ Leveled up · add weight next time</div>
       <div class="muted small">${esc(lastTxt)}</div>
       <div class="set-head"><span></span><span>${ses.u}</span><span></span><span>reps</span><span></span></div>
       ${e.sets.map((x, si) => { const ok = validSet(x); return `<div class="set ${ok ? 'done' : ''} ${ok ? shortBy(e, x) : ''}"><span class="n">${si + 1}</span>
@@ -428,6 +438,7 @@ function vSheet() {
     const x = sh.ses;
     body = `<div class="center"><div class="b-ic big">💪</div><h2>Mission complete</h2><p class="muted">${esc(x.dayName)}</p></div>
       <div class="stats"><div><b>${doneSets(x)}</b><span>sets</span></div><div><b>${fmt(volume(x))}</b><span>${x.u} lifted</span></div><div><b>${sh.prs}</b><span>titans slain</span></div><div><b>+${sh.xp}</b><span>XP</span></div></div>
+      ${sh.ups.length ? `<div class="lvlup show">⬆ Leveled up: ${esc(sh.ups.join(', '))}</div><p class="muted small center">Add weight to ${sh.ups.length > 1 ? 'these' : 'this one'} next time.</p>` : ''}
       <button class="btn primary" data-a="close">Nice</button>`;
   } else if (sh.type === 'confirm') {
     body = `<h2>${esc(sh.title)}</h2><p class="muted">${esc(sh.msg)}</p>${sh.list?.length ? `<ul class="clist">${sh.list.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
@@ -685,7 +696,7 @@ const A = {
     grant(S, `wo:x:${ses.id}:done`, 50, 'Workout finished');
     commit(false);
     const mine = S.xp.filter((x) => x.key.includes(`:${ses.id}:`));
-    openSheet({ type: 'summary', ses, prs: S.prs.filter((p) => p.sid === ses.id).length, xp: mine.reduce((a, x) => a + x.amt, 0) });
+    openSheet({ type: 'summary', ses, ups: ses.entries.filter(leveled).map((e) => e.name), prs: S.prs.filter((p) => p.sid === ses.id).length, xp: mine.reduce((a, x) => a + x.amt, 0) });
     draw();
   },
   discard() { openSheet({ type: 'confirm', title: 'Discard this workout?', msg: 'The sets you logged in it are removed, along with the XP and any records they earned.', yes: 'Discard', run: () => { S.sessions = S.sessions.filter((x) => x.id !== S.active); S.active = null; } }); draw(); },
@@ -897,6 +908,7 @@ document.addEventListener('input', (ev) => {
     const g = ok ? shortBy(activeSession().entries[t.dataset.e], set) : '';
     row.classList.toggle('short', g === 'short');
     row.classList.toggle('miss', g === 'miss');
+    row.closest('.card').classList.toggle('lvl', leveled(activeSession().entries[t.dataset.e]));
     $('.tick', row).setAttribute('aria-pressed', ok);
   } else if (t.dataset.bind === 'profile.name') { refresh(); S.profile.name = t.value; saveSoon(); }
   else if (t.id === 'progText') ui.progText = t.value;

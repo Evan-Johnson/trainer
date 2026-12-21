@@ -1,7 +1,7 @@
 // Network first so updates arrive immediately; cached copy keeps the app working offline (e.g. in a gym basement).
 // The cache name carries this app's path, so another app on the same site, or a second copy of Trainer, is never touched.
 const SCOPE = new URL(self.registration.scope).pathname;
-const CACHE = `trainer-v11|${SCOPE}`;
+const CACHE = `trainer-v12|${SCOPE}`;
 const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/store.js', 'js/game.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 // Older caches of this app: the same path, or the names used before the path was part of the name.
 const mine = (k) => k !== CACHE && (/^trainer-v\d+$/.test(k) || (k.startsWith('trainer-') && k.endsWith(`|${SCOPE}`)));
