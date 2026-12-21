@@ -19,7 +19,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.7';
+const VERSION = '1.8';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
