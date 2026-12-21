@@ -182,29 +182,29 @@ export function weeklyChallenges(s, ws = weekStart()) {
 // Counted in pounds whatever unit is displayed, so the thresholds mean the same thing after a unit switch.
 const totalVolume = (s) => s.sessions.reduce((a, x) => a + conv(volume(x), x.u, 'lb'), 0);
 export const ACHIEVEMENTS = [
-  { id: 'first', icon: '🏁', t: 'Enlisted', d: 'Finish your first workout', test: (s) => finished(s).length >= 1 },
-  { id: 'w10', icon: '🔟', t: 'Basic Training', d: 'Finish 10 workouts', test: (s) => finished(s).length >= 10 },
-  { id: 'w50', icon: '🏋️', t: 'Seasoned Soldier', d: 'Finish 50 workouts', test: (s) => finished(s).length >= 50 },
-  { id: 'w100', icon: '💯', t: 'Hundred Expeditions', d: 'Finish 100 workouts', test: (s) => finished(s).length >= 100 },
-  { id: 's7', icon: '🔥', t: 'Holding the Wall', d: '7-day streak', test: (s) => streak(s) >= 7 },
-  { id: 's30', icon: '🌋', t: 'Beyond the Walls', d: '30-day streak', test: (s) => streak(s) >= 30 },
-  { id: 'pr1', icon: '📈', t: 'First Kill', d: 'Slay your first titan (set a PR)', test: (s) => s.prs.length >= 1 },
-  { id: 'pr10', icon: '🚀', t: 'Titan Slayer', d: 'Slay 10 titans (10 PRs)', test: (s) => s.prs.length >= 10 },
-  { id: 'v100', icon: '🪨', t: 'Boulder Carrier', d: 'Lift 100,000 lb total', test: (s) => totalVolume(s) >= 1e5 },
-  { id: 'v1m', icon: '🏔️', t: 'Gate Sealer', d: 'Lift 1,000,000 lb total', test: (s) => totalVolume(s) >= 1e6 },
-  { id: 'm50', icon: '🍽️', t: 'Rations Officer', d: 'Log 50 meals', test: (s) => mealCount(s.meals) >= 50 },
-  { id: 'p7', icon: '🥩', t: 'Well Supplied', d: 'Hit protein 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!hitProtein(s, addDays(today(), -i))) return false; return true; } },
-  { id: 'sa1', icon: '♨️', t: 'First Steam', d: 'Log your first sauna', test: (s) => recDays(s, 'sauna') >= 1 },
-  { id: 'sa10', icon: '🔥', t: 'Furnace Veteran', d: 'Sauna on 10 days', test: (s) => recDays(s, 'sauna') >= 10 },
-  { id: 'sa50', icon: '🌡️', t: 'Forged in Heat', d: 'Sauna on 50 days', test: (s) => recDays(s, 'sauna') >= 50 },
-  { id: 'cp1', icon: '🧊', t: 'Ice Breaker', d: 'Log your first cold plunge', test: (s) => recDays(s, 'plunge') >= 1 },
-  { id: 'cp10', icon: '❄️', t: 'Frozen Resolve', d: 'Cold plunge on 10 days', test: (s) => recDays(s, 'plunge') >= 10 },
-  { id: 'cp50', icon: '💎', t: 'Crystal Hardened', d: 'Cold plunge on 50 days', test: (s) => recDays(s, 'plunge') >= 50 },
-  { id: 'fi', icon: '☯️', t: 'Fire and Ice', d: 'Sauna and cold plunge on the same day', test: (s) => s.recovery.some((a) => a.type === 'sauna' && s.recovery.some((b) => b.type === 'plunge' && b.date === a.date)) },
-  { id: 'ch1', icon: '🧹', t: 'Barracks Duty', d: 'Complete your first house duty', test: (s) => s.choreLog.length >= 1 },
-  { id: 'ch50', icon: '🧽', t: 'Spotless', d: 'Complete 50 house duties', test: (s) => s.choreLog.length >= 50 },
-  { id: 'ch7', icon: '🎖️', t: 'Inspection Ready', d: 'Clear every daily duty 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!choresClear(s, addDays(today(), -i))) return false; return true; } },
-  { id: 'l10', icon: '🗡️', t: 'Elite Squad', d: 'Reach the Elite Squad (level 30)', test: (s) => levelInfo(totalXp(s)).lvl >= 30 },
+  { id: 'first', icon: 'flag', t: 'Enlisted', d: 'Finish your first workout', test: (s) => finished(s).length >= 1 },
+  { id: 'w10', icon: '10', t: 'Basic Training', d: 'Finish 10 workouts', test: (s) => finished(s).length >= 10 },
+  { id: 'w50', icon: '50', t: 'Seasoned Soldier', d: 'Finish 50 workouts', test: (s) => finished(s).length >= 50 },
+  { id: 'w100', icon: '100', t: 'Hundred Expeditions', d: 'Finish 100 workouts', test: (s) => finished(s).length >= 100 },
+  { id: 's7', icon: 'flame', t: 'Holding the Wall', d: '7-day streak', test: (s) => streak(s) >= 7 },
+  { id: 's30', icon: 'shield', t: 'Beyond the Walls', d: '30-day streak', test: (s) => streak(s) >= 30 },
+  { id: 'pr1', icon: 'trend', t: 'First Kill', d: 'Slay your first titan (set a PR)', test: (s) => s.prs.length >= 1 },
+  { id: 'pr10', icon: 'sword', t: 'Titan Slayer', d: 'Slay 10 titans (10 PRs)', test: (s) => s.prs.length >= 10 },
+  { id: 'v100', icon: 'dumbbell', t: 'Boulder Carrier', d: 'Lift 100,000 lb total', test: (s) => totalVolume(s) >= 1e5 },
+  { id: 'v1m', icon: 'mountain', t: 'Gate Sealer', d: 'Lift 1,000,000 lb total', test: (s) => totalVolume(s) >= 1e6 },
+  { id: 'm50', icon: 'fork', t: 'Rations Officer', d: 'Log 50 meals', test: (s) => mealCount(s.meals) >= 50 },
+  { id: 'p7', icon: 'target', t: 'Well Supplied', d: 'Hit protein 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!hitProtein(s, addDays(today(), -i))) return false; return true; } },
+  { id: 'sa1', icon: 'steam', t: 'First Steam', d: 'Log your first sauna', test: (s) => recDays(s, 'sauna') >= 1 },
+  { id: 'sa10', icon: 'flame', t: 'Furnace Veteran', d: 'Sauna on 10 days', test: (s) => recDays(s, 'sauna') >= 10 },
+  { id: 'sa50', icon: 'thermo', t: 'Forged in Heat', d: 'Sauna on 50 days', test: (s) => recDays(s, 'sauna') >= 50 },
+  { id: 'cp1', icon: 'snow', t: 'Ice Breaker', d: 'Log your first cold plunge', test: (s) => recDays(s, 'plunge') >= 1 },
+  { id: 'cp10', icon: 'snow', t: 'Frozen Resolve', d: 'Cold plunge on 10 days', test: (s) => recDays(s, 'plunge') >= 10 },
+  { id: 'cp50', icon: 'gem', t: 'Crystal Hardened', d: 'Cold plunge on 50 days', test: (s) => recDays(s, 'plunge') >= 50 },
+  { id: 'fi', icon: 'half', t: 'Fire and Ice', d: 'Sauna and cold plunge on the same day', test: (s) => s.recovery.some((a) => a.type === 'sauna' && s.recovery.some((b) => b.type === 'plunge' && b.date === a.date)) },
+  { id: 'ch1', icon: 'home', t: 'Barracks Duty', d: 'Complete your first house duty', test: (s) => s.choreLog.length >= 1 },
+  { id: 'ch50', icon: 'sparkle', t: 'Spotless', d: 'Complete 50 house duties', test: (s) => s.choreLog.length >= 50 },
+  { id: 'ch7', icon: 'medal', t: 'Inspection Ready', d: 'Clear every daily duty 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!choresClear(s, addDays(today(), -i))) return false; return true; } },
+  { id: 'l10', icon: 'sword', t: 'Elite Squad', d: 'Reach the Elite Squad (level 30)', test: (s) => levelInfo(totalXp(s)).lvl >= 30 },
 ];
 
 // Settles rewards against the log. Called after every change.
@@ -225,7 +225,7 @@ export function evaluate(s) {
     const ok = a.test(s);
     if (!s.ach[a.id] && ok) {
       s.ach[a.id] = Date.now();
-      grant(s, `a:${a.id}`, 100, `${a.icon} ${a.t} unlocked`);
+      grant(s, `a:${a.id}`, 100, `${a.t} unlocked`);
     } else if (s.ach[a.id] && !ok) {
       delete s.ach[a.id];
       revoke(s, `a:${a.id}`);

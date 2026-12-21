@@ -19,17 +19,36 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.9';
+const VERSION = '1.10';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
 // How a ticked set did against the bottom of its rep goal ("3 × 11-15" -> 11): under it is 'short', more than 3 under is 'miss'.
 const shortBy = (e, x) => { const low = +(/×\s*(\d+)/.exec(e.target || '')?.[1] || 0); return !low || x.r >= low ? '' : x.r < low - 3 ? 'miss' : 'short'; };
+// Line icons, drawn in the text colour. The app uses these instead of emoji.
+const ICONS = {
+  check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', pencil: '<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+  star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>', diamond: '<path d="M12 3l9 9-9 9-9-9z"/>',
+  up: '<path d="M17 11l-5-5-5 5M17 18l-5-5-5 5"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>',
+  dumbbell: '<path d="M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12"/>', trend: '<path d="M22 7l-8.5 8.5-5-5L2 17M16 7h6v6"/>', mountain: '<path d="M8 3l4 8 5-5 5 15H2z"/>',
+  target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>', thermo: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0z"/>',
+  snow: '<path d="M2 12h20M12 2v20M20 16l-4-4 4-4M4 8l4 4-4 4M16 4l-4 4-4-4M8 20l4-4 4 4"/>', gem: '<path d="M6 3h12l4 6-10 13L2 9zM2 9h20"/>',
+  steam: '<path d="M7 3c-1.5 2 1.5 3.5 0 6s1.5 3.5 0 6M12 3c-1.5 2 1.5 3.5 0 6s1.5 3.5 0 6M17 3c-1.5 2 1.5 3.5 0 6s1.5 3.5 0 6M4 20h16"/>',
+  half: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>', home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 21v-7h6v7"/>',
+  sparkle: '<path d="M12 3l1.9 5.6a2 2 0 0 0 1.3 1.3L21 12l-5.8 2.1a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.6a2 2 0 0 0-1.3-1.3L3 12l5.8-2.1a2 2 0 0 0 1.3-1.3z"/>',
+  medal: '<circle cx="12" cy="15" r="6"/><path d="M8.5 9.5 5 3h5l2 4M15.5 9.5 19 3h-5l-2 4"/>', sword: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', fork: '<path d="M3 2v7a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2V2M6 2v20M21 15V2a5 5 0 0 0-5 5v6a2 2 0 0 0 2 2zM21 15v7"/>',
+};
+const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const badgeIcon = (n) => (ICONS[n] ? ic(n) : `<span class="b-num">${esc(n)}</span>`); // milestone badges show their number
 const PROGRAM_PROMPT = 'Write out my current training program with my current working weights as ONLY a JSON code block and no other text, in exactly this shape: {"name":"Program name","units":"lb","targets":{"kcal":2400,"protein":180,"carbs":240,"fat":75},"bodyweight":185,"days":[{"name":"Push","exercises":[{"name":"Bench Press","sets":3,"reps":"6-8","weight":185}]}]} Include every training day and every exercise. "units" is "lb" or "kg" and applies to every weight and to bodyweight. "weight" is the load I am currently using (0 for bodyweight moves). "targets" are my current daily calorie and macro targets, and "bodyweight" is my latest weigh-in.';
 
 // ---------- helpers ----------
 const activeSession = () => S.sessions.find((x) => x.id === S.active && !x.end) || null;
-const REC = { sauna: { icon: '♨️', label: 'Sauna', min: 15 }, plunge: { icon: '🧊', label: 'Cold plunge', min: 3 } };
+const REC = { sauna: { icon: 'steam', label: 'Sauna', min: 15 }, plunge: { icon: 'snow', label: 'Cold plunge', min: 3 } };
 const recToday = (k) => S.recovery.find((r) => r.type === k && r.date === today());
 const foodDate = () => (ui.foodDate && ui.foodDate < today() ? ui.foodDate : today());
 const typing = () => !!document.activeElement?.matches?.('input, textarea, select');
@@ -114,7 +133,7 @@ function commit(render = true) {
   evaluate(S);
   persist();
   let pr = false;
-  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; if (g.kind === 'lvl') liftUp(g.name); }
+  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; if (g.kind === 'lvl') liftUp(g.name, g.amt); }
   if (pr) navigator.vibrate?.([60, 40, 60]);
   const li = levelInfo(totalXp(S)); // compared with the last committed level, so XP granted before this call counts too
   if (li.lvl > ui.li.lvl) levelUp(li, li.rank > ui.li.rank);
@@ -139,23 +158,30 @@ function replaceState(next, done) {
   return true;
 }
 
-function liftUp(name) {
+// Full-screen moments (a lift leveled up, a new level or rank). One at a time; a tap dismisses, and they clear themselves.
+const fetes = [];
+function fete(o) { fetes.push(o); if (fetes.length === 1) showFete(); }
+function showFete() {
+  const o = fetes[0];
+  if (!o) return;
   const el = document.createElement('div');
-  el.className = 'levelup';
-  el.innerHTML = `<div><div class="lu-small">LIFT LEVELED UP</div><div class="lu-num">⬆</div><div class="lu-title">${esc(name)}</div><div class="muted small">Every set at the top. Add weight next time.</div></div>`;
+  el.className = 'fete';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="fete-card">
+    <div class="fete-mark"><svg class="fete-rays" viewBox="0 0 120 120" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<line x1="60" y1="4" x2="60" y2="14" transform="rotate(${i * 30} 60 60)"/>`).join('')}</svg>
+      <svg class="fete-ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="40"/></svg><div class="fete-in">${o.mark}</div></div>
+    <div class="fete-label">${esc(o.label)}</div><div class="fete-title">${esc(o.title)}</div>
+    ${o.sub ? `<div class="fete-sub">${esc(o.sub)}</div>` : ''}${o.chip ? `<div class="fete-chip">${esc(o.chip)}</div>` : ''}
+    <div class="fete-hint">Tap to continue</div></div>`;
   document.body.append(el);
   navigator.vibrate?.([80, 60, 160]);
-  setTimeout(() => el.remove(), 2400);
+  let gone = false;
+  const close = () => { if (gone) return; gone = true; el.classList.add('out'); setTimeout(() => { el.remove(); fetes.shift(); showFete(); }, 260); };
+  el.addEventListener('click', close);
+  setTimeout(close, 3600);
 }
-
-function levelUp(li, promoted) {
-  const el = document.createElement('div');
-  el.className = 'levelup';
-  el.innerHTML = `<div><div class="lu-small">${promoted ? 'PROMOTED' : 'LEVEL UP'}</div><div class="lu-num">${li.lvl}</div><div class="lu-title">${esc(li.title)}</div></div>`;
-  document.body.append(el);
-  navigator.vibrate?.([80, 60, 160]);
-  setTimeout(() => el.remove(), 2400);
-}
+const liftUp = (name, amt) => fete({ label: 'Lift leveled up', mark: ic('up'), title: name, sub: 'Every set at the top of the range. Add weight next time.', chip: `+${amt} XP` });
+const levelUp = (li, promoted) => fete({ label: promoted ? 'Promoted' : 'Level up', mark: `<b>${li.lvl}</b>`, title: li.title });
 
 const bar = (cur, goal, cls = '') => `<div class="bar ${cls}"><i style="width:${Math.min(100, goal ? (cur / goal) * 100 : 0)}%"></i></div>`;
 
@@ -176,7 +202,7 @@ function questList(items, weekly) {
   return items.map((q) => {
     const cur = Math.min(q.cur, q.goal);
     const prog = q.goal > 1 ? `${fmt(cur)} / ${fmt(q.goal)}${q.unit || ''}` : q.done ? 'Done' : 'Not yet';
-    return `<div class="quest ${q.done ? 'done' : ''}"><div class="q-ic">${q.done ? '✓' : weekly ? '★' : '◆'}</div>
+    return `<div class="quest ${q.done ? 'done' : ''}"><div class="q-ic">${ic(q.done ? 'check' : weekly ? 'star' : 'diamond')}</div>
       <div class="q-body"><div class="q-t">${esc(q.t)}</div>${bar(q.done ? 1 : cur, q.done ? 1 : q.goal)}<div class="muted small">${prog}</div></div>
       <div class="q-xp">+${q.xp}</div></div>`;
   }).join('');
@@ -188,7 +214,7 @@ function vHome() {
   return `
   <header class="hero">
     <div class="row between"><div><div class="muted small">Reporting for duty</div><h1>${esc(S.profile.name)}</h1></div>
-      <div class="streak" title="Day streak">🔥 <b>${st}</b></div></div>
+      <div class="streak" title="Day streak">${ic('flame')} <b>${st}</b></div></div>
     <div class="lvl"><div class="lvl-badge">${li.lvl}</div><div class="grow">
       <div class="row between"><b>${esc(li.title)}</b><span class="muted small">${fmt(li.cur)} / ${fmt(li.need)} XP</span></div>
       ${bar(li.cur, li.need, 'xpbar')}<div class="muted small">+${fmt(xpOn(S, today()))} XP today${li.next ? ` · ${esc(li.next.title)} at level ${li.next.lvl}` : ''}</div></div></div>
@@ -211,7 +237,7 @@ function vHome() {
   </section>
   <section class="card"><div class="row between"><h2>Recovery</h2><span class="muted small">days this week</span></div>
     <div class="grid2">${Object.entries(REC).map(([k, r]) => { const t = recToday(k), goal = Math.round(+S.settings[k]) || 0, n = recDays(S, k, weekDays());
-      return `<button class="btn rec ${t ? 'primary' : 'ghost'}" data-a="rec" data-k="${k}"><span>${r.icon} ${r.label}</span><span class="small">${n}${goal ? ' / ' + goal : ''} · ${t ? `${t.min} min today` : 'tap to log'}</span></button>`; }).join('')}</div></section>
+      return `<button class="btn rec ${t ? 'primary' : 'ghost'}" data-a="rec" data-k="${k}"><span>${ic(r.icon)} ${r.label}</span><span class="small">${n}${goal ? ' / ' + goal : ''} · ${t ? `${t.min} min today` : 'tap to log'}</span></button>`; }).join('')}</div></section>
   ${S.chores.length ? (() => { const dc = dailyChores(S), n = choresDoneOn(S, today()), wk = weeklyChores(S), wn = wk.filter((c) => choreDone(S, c)).length;
     return `<section class="card" data-a="tab" data-t="duties" tabindex="0" role="link" aria-label="House duties, open duties"><div class="row between"><h2>House duties</h2><span class="muted small">${dc.length ? `${n} / ${dc.length} today` : ''}${dc.length && wk.length ? ' · ' : ''}${wk.length ? `${wn} / ${wk.length} this week` : ''}</span></div>
     ${dc.length ? bar(n, dc.length) : bar(wn, wk.length)}<div class="muted small">${choresClear(S) ? 'Inspection passed for today.' : 'Tap to tick off chores for XP.'}</div></section>`; })() : ''}
@@ -228,15 +254,15 @@ function vSession(ses) {
   ${ses.entries.map((e, ei) => {
     const last = lastEntry(e.name, ses.id, ses.dayId);
     const lastTxt = last ? 'Last: ' + last.e.sets.filter(validSet).map((x) => `${wt(+x.w || 0, last.ses.u, ses.u)}×${x.r}`).join(', ') : 'First time logging this';
-    return `<section class="card ${leveled(e) ? 'lvl' : ''}"><div class="row between"><h2>${esc(e.name)}</h2><span class="muted small">${esc(e.target || '')}</span></div>
-      <div class="lvlup">⬆ Leveled up · add weight next time</div>
+    return `<section class="card ${leveled(e) ? 'maxed' : ''}"><div class="row between"><h2>${esc(e.name)}</h2><span class="muted small">${esc(e.target || '')}</span></div>
+      <div class="maxed-tag">${ic('up')}<b>Leveled up</b><span>Add weight next time</span></div>
       <div class="muted small">${esc(lastTxt)}</div>
       <div class="set-head"><span></span><span>${ses.u}</span><span></span><span>reps</span><span></span></div>
       ${e.sets.map((x, si) => { const ok = validSet(x); return `<div class="set ${ok ? 'done' : ''} ${ok ? shortBy(e, x) : ''}"><span class="n">${si + 1}</span>
         <input type="number" inputmode="decimal" step="any" min="0" value="${x.w ?? ''}" data-i="w" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} weight">
         <span class="x">×</span>
         <input type="number" inputmode="numeric" min="0" value="${x.r ?? ''}" data-i="r" data-e="${ei}" data-s="${si}" aria-label="${esc(e.name)} set ${si + 1} reps">
-        <button class="tick" data-a="tick" data-e="${ei}" data-s="${si}" aria-label="Mark set ${si + 1} done" aria-pressed="${ok}">✓</button></div>`; }).join('')}
+        <button class="tick" data-a="tick" data-e="${ei}" data-s="${si}" aria-label="Mark set ${si + 1} done" aria-pressed="${ok}">${ic('check')}</button></div>`; }).join('')}
       <div class="row gap"><button class="btn ghost small" data-a="addset" data-e="${ei}">+ Set</button>
         ${e.sets.length > 1 ? `<button class="btn ghost small" data-a="rmset" data-e="${ei}">− Set</button>` : ''}</div></section>`;
   }).join('')}
@@ -275,18 +301,18 @@ function vFood() {
       <div><span class="small muted">Fat</span>${bar(t.f, tg.fat, 'f')}<span class="small">${fmt(t.f)} / ${tg.fat}g</span></div>
     </div>
   </section>
-  <div class="row gap pad"><button class="btn primary grow" data-a="snap">📷 Photo with Claude</button><button class="btn ghost" data-a="manual">+ Manual</button></div>
+  <div class="row gap pad"><button class="btn primary grow" data-a="snap">${ic('camera')} Photo with Claude</button><button class="btn ghost" data-a="manual">+ Manual</button></div>
   ${recent.length ? `<div class="chips pad">${recent.map((m) => `<button class="chip" data-a="again" data-id="${esc(m.id)}">+ ${esc(m.name)}</button>`).join('')}</div>` : ''}
   <section class="card"><h2>Logged</h2>${meals.length ? meals.map((m) => `<div class="hist"><div><b>${esc(m.name)}</b>
     <div class="muted small">P ${m.p} · C ${m.c} · F ${m.f}</div></div><div class="row gap"><b>${fmt(m.kcal)}</b>
-    <button class="btn ghost small" data-a="delmeal" data-id="${esc(m.id)}" aria-label="Delete ${esc(m.name)}">✕</button></div></div>`).join('') : '<p class="muted">Nothing logged for this day.</p>'}</section>`;
+    <button class="btn ghost small" data-a="delmeal" data-id="${esc(m.id)}" aria-label="Delete ${esc(m.name)}">${ic('x')}</button></div></div>`).join('') : '<p class="muted">Nothing logged for this day.</p>'}</section>`;
 }
 
 function choreRows(list) {
   return list.map((c) => { const done = choreDone(S, c);
-    return `<div class="chore ${done ? 'done' : ''}" data-a="chore" data-id="${esc(c.id)}"><button class="tick" data-a="chore" data-id="${esc(c.id)}" aria-label="Mark ${esc(c.name)} done" aria-pressed="${done}">✓</button>
+    return `<div class="chore ${done ? 'done' : ''}" data-a="chore" data-id="${esc(c.id)}"><button class="tick" data-a="chore" data-id="${esc(c.id)}" aria-label="Mark ${esc(c.name)} done" aria-pressed="${done}">${ic('check')}</button>
       <div class="ch-t">${esc(c.name)}</div><div class="q-xp">+${c.xp}</div>
-      <button class="btn ghost small" data-a="editchore" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.name)}">✎</button></div>`; }).join('');
+      <button class="btn ghost small" data-a="editchore" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.name)}">${ic('pencil')}</button></div>`; }).join('');
 }
 
 function vDuties() {
@@ -324,7 +350,7 @@ function vProgress() {
   <header class="pad"><div class="muted small">Level ${li.lvl} · ${esc(li.title)}</div><h1>Progress</h1></header>
   <section class="card stats"><div><b>${finished(S).length}</b><span>workouts</span></div><div><b>${S.prs.length}</b><span>titans slain</span></div>
     <div><b>${streak(S)}</b><span>day streak</span></div><div><b>${fmt(totalXp(S))}</b><span>total XP</span></div></section>
-  <section class="card"><h2>Ranks</h2><div class="ranks">${RANKS.map(([lv, name], i) => `<div class="rank ${i < li.rank ? 'past' : i === li.rank ? 'now' : ''}"><span class="r-dot">${i <= li.rank ? '✓' : ''}</span><b>${esc(name)}</b><span class="muted small">Level ${lv}</span></div>`).join('')}</div></section>
+  <section class="card"><h2>Ranks</h2><div class="ranks">${RANKS.map(([lv, name], i) => `<div class="rank ${i < li.rank ? 'past' : i === li.rank ? 'now' : ''}"><span class="r-dot">${i <= li.rank ? ic('check') : ''}</span><b>${esc(name)}</b><span class="muted small">Level ${lv}</span></div>`).join('')}</div></section>
   <section class="card"><h2>Bodyweight</h2>
     <div class="row gap"><input id="bw" type="number" inputmode="decimal" step="any" min="0" placeholder="Today's weight (${U()})" aria-label="Today's bodyweight in ${U()}" value="${todayW ? wt(todayW.w, todayW.u) : ''}">
       <button class="btn primary" data-a="weigh">Log</button></div>
@@ -333,7 +359,7 @@ function vProgress() {
     <div class="muted small">${weighted ? `Estimated one-rep max per session (${U()})${skipped ? ' · weighted sets only' : ''}` : 'Best set per session (reps, or seconds for timed holds)'}</div><div class="c-str">${lineChart(exPts)}</div>` : '<p class="muted">Finish a workout to see strength trends.</p>'}</section>
   <section class="card"><h2>Titans slain <span class="muted small">personal records</span></h2>${S.prs.length ? S.prs.slice(-8).reverse().map((p) => `<div class="hist"><b>${esc(p.name)}</b><span>${p.w ? wt(p.w, p.u) + ' ' + U() + ' × ' : ''}${p.r} <span class="muted small">${prettyDate(p.date)}</span></span></div>`).join('') : '<p class="muted">Beat a previous best on any lift to slay a titan (+50 XP).</p>'}</section>
   <section class="card"><h2>Badges <span class="muted small">${Object.keys(S.ach).length} / ${ACHIEVEMENTS.length}</span></h2>
-    <div class="badges">${ACHIEVEMENTS.map((a) => `<div class="badge ${S.ach[a.id] ? 'on' : ''}"><div class="b-ic">${a.icon}</div><b>${esc(a.t)}</b><span class="muted small">${esc(a.d)}</span></div>`).join('')}</div></section>`;
+    <div class="badges">${ACHIEVEMENTS.map((a) => `<div class="badge ${S.ach[a.id] ? 'on' : ''}"><div class="b-ic">${badgeIcon(a.icon)}</div><b>${esc(a.t)}</b><span class="muted small">${esc(a.d)}</span></div>`).join('')}</div></section>`;
 }
 
 const fileButton = (label, id, accept) => `<label class="btn ghost filebtn">${label}<input id="${id}" class="vh" type="file" accept="${accept}"></label>`;
@@ -394,7 +420,7 @@ function vSheet() {
   if (sh.type === 'snap') {
     body = `<h2>Photo with Claude</h2>${logTo(sh.date)}
       <ol class="steps">
-        <li><b>Take or pick the photo</b>${fileButton(sh.file ? 'Change photo' : '📷 Choose photo', 'photo', 'image/*')}
+        <li><b>Take or pick the photo</b>${fileButton(sh.file ? 'Change photo' : 'Choose photo', 'photo', 'image/*')}
           ${sh.url ? `<img class="thumb" src="${sh.url}" alt="Selected food photo">` : ''}</li>
         <li><b>Send it to Claude</b><span class="muted small">The request is copied for you. If Claude shows only the photo, paste the request and send.</span>
           <button class="btn primary" data-a="share" ${sh.file ? '' : 'disabled'}>Send to Claude</button>
@@ -418,12 +444,12 @@ function vSheet() {
       <div class="ed-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span>${U()}</span><span></span></div>
       ${d.exercises.map((e, i) => `<div class="ed-row" data-row="${i}"><input type="text" data-ef="name" data-n="${i}" value="${esc(e.name)}" placeholder="Exercise" aria-label="Exercise name">
         <input type="number" inputmode="numeric" min="1" max="${MAX_SETS}" data-ef="sets" data-n="${i}" value="${e.sets}" aria-label="Sets"><input type="text" data-ef="reps" data-n="${i}" value="${esc(e.reps)}" aria-label="Reps">
-        <input type="number" inputmode="decimal" step="any" min="0" data-ef="weight" data-n="${i}" value="${wt(e.weight, e.u)}" aria-label="Weight in ${U()}"><button class="btn ghost small" data-a="edRm" data-n="${i}" aria-label="Remove ${esc(e.name || 'exercise')}">✕</button></div>`).join('')}
+        <input type="number" inputmode="decimal" step="any" min="0" data-ef="weight" data-n="${i}" value="${wt(e.weight, e.u)}" aria-label="Weight in ${U()}"><button class="btn ghost small" data-a="edRm" data-n="${i}" aria-label="Remove ${esc(e.name || 'exercise')}">${ic('x')}</button></div>`).join('')}
       <button class="btn ghost" data-a="edAdd">+ Exercise</button>
       <div class="row gap"><button class="btn primary grow" data-a="edSave">Save</button>${sh.isNew ? '' : '<button class="btn ghost danger" data-a="edDelDay">Delete day</button>'}</div>`;
   } else if (sh.type === 'rec') {
     const r = REC[sh.k], t = recToday(sh.k);
-    body = `<h2>${r.icon} ${r.label}</h2><label class="field"><span>Minutes</span><input type="number" inputmode="decimal" step="any" min="0" id="recMin" value="${t ? t.min : r.min}"></label>
+    body = `<h2>${ic(r.icon)} ${r.label}</h2><label class="field"><span>Minutes</span><input type="number" inputmode="decimal" step="any" min="0" id="recMin" value="${t ? t.min : r.min}"></label>
       <div class="row gap"><button class="btn primary grow" data-a="saveRec">${t ? 'Update' : 'Log session'}</button>${t ? '<button class="btn ghost danger" data-a="rmRec">Remove</button>' : ''}</div>`;
   } else if (sh.type === 'chore') {
     const c = sh.c, opt = (v, label, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${label}</option>`;
@@ -436,9 +462,9 @@ function vSheet() {
     body = `<h2>Add exercise</h2><label class="field"><span>Name</span><input type="text" id="newEx" placeholder="e.g. Face Pull"></label><button class="btn primary" data-a="saveAddex">Add</button>`;
   } else if (sh.type === 'summary') {
     const x = sh.ses;
-    body = `<div class="center"><div class="b-ic big">💪</div><h2>Mission complete</h2><p class="muted">${esc(x.dayName)}</p></div>
+    body = `<div class="center"><div class="seal">${ic('flag')}</div><h2>Mission complete</h2><p class="muted">${esc(x.dayName)}</p></div>
       <div class="stats"><div><b>${doneSets(x)}</b><span>sets</span></div><div><b>${fmt(volume(x))}</b><span>${x.u} lifted</span></div><div><b>${sh.prs}</b><span>titans slain</span></div><div><b>+${sh.xp}</b><span>XP</span></div></div>
-      ${sh.ups.length ? `<div class="lvlup show">⬆ Leveled up: ${esc(sh.ups.join(', '))}</div><p class="muted small center">Add weight to ${sh.ups.length > 1 ? 'these' : 'this one'} next time.</p>` : ''}
+      ${sh.ups.length ? `<div class="maxed-tag show">${ic('up')}<b>Leveled up</b><span>${esc(sh.ups.join(', '))}</span></div><p class="muted small center">Add weight to ${sh.ups.length > 1 ? 'these' : 'this one'} next time.</p>` : ''}
       <button class="btn primary" data-a="close">Nice</button>`;
   } else if (sh.type === 'confirm') {
     body = `<h2>${esc(sh.title)}</h2><p class="muted">${esc(sh.msg)}</p>${sh.list?.length ? `<ul class="clist">${sh.list.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
@@ -447,7 +473,7 @@ function vSheet() {
     body = `<h2>${esc(sh.title)}</h2><p class="muted small">Copying was blocked here. Select the text below and copy it yourself.</p>
       <textarea id="copyBox" readonly rows="8" aria-label="${esc(sh.title)}">${esc(sh.text)}</textarea><button class="btn primary" data-a="close">Done</button>`;
   }
-  return `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t" tabindex="-1"><button class="sheet-x" data-a="close" aria-label="Close">✕</button>${body.replace('<h2>', '<h2 id="sheet-t">')}</div>`;
+  return `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t" tabindex="-1"><button class="sheet-x" data-a="close" aria-label="Close">${ic('x')}</button>${body.replace('<h2>', '<h2 id="sheet-t">')}</div>`;
 }
 
 // Tab icons, drawn for this app: the wall and its gate, crossed blades, a steaming potato, a broom, rank chevrons, a key.
@@ -908,7 +934,7 @@ document.addEventListener('input', (ev) => {
     const g = ok ? shortBy(activeSession().entries[t.dataset.e], set) : '';
     row.classList.toggle('short', g === 'short');
     row.classList.toggle('miss', g === 'miss');
-    row.closest('.card').classList.toggle('lvl', leveled(activeSession().entries[t.dataset.e]));
+    row.closest('.card').classList.toggle('maxed', leveled(activeSession().entries[t.dataset.e]));
     $('.tick', row).setAttribute('aria-pressed', ok);
   } else if (t.dataset.bind === 'profile.name') { refresh(); S.profile.name = t.value; saveSoon(); }
   else if (t.id === 'progText') ui.progText = t.value;
