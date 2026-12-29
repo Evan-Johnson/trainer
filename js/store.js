@@ -69,6 +69,13 @@ export function defaults() {
       { id: 'trash', name: 'Trash and recycling out', xp: 20, every: 'week' },
     ],
     choreLog: [], // {date,id,name,xp,every,key}. every and key are the cadence and XP grant at the time it was ticked.
+    // "days since" counters. date is the day it was last reset (null: never). auto: 'workout' follows the last finished
+    // workout instead of a button. prev is the date a reset replaced, so a reset made today can be undone.
+    since: [
+      { id: 'mom', name: 'Call mom', date: null },
+      { id: 'plant', name: 'Water the plant', date: null },
+      { id: 'workout', name: 'Complete a workout', date: null, auto: 'workout' },
+    ],
     best: {}, // derived from sessions: exercise key -> {score,w,r,u,date,sid,name}
     prs: [], // derived from sessions: {date,name,w,r,u,sid,k}
     xp: [], // ledger: {ts,date,amt,why,key}
@@ -97,7 +104,7 @@ export function normalizeState(j) {
   if (fin(j.v, 1) > STATE_V) bad('That backup was made by a newer version of Trainer. Update the app first.');
   if (!isObj(j.program) || !Array.isArray(j.program.days)) bad('That backup has no training program in it.');
   if (!Array.isArray(j.sessions)) bad('That backup has no workout history in it.');
-  for (const k of ['meals', 'weights', 'recovery', 'chores', 'choreLog', 'xp']) if (j[k] != null && !Array.isArray(j[k])) bad(`The "${k}" part of that backup is damaged.`);
+  for (const k of ['meals', 'weights', 'recovery', 'chores', 'choreLog', 'since', 'xp']) if (j[k] != null && !Array.isArray(j[k])) bad(`The "${k}" part of that backup is damaged.`);
 
   const d = defaults(), old = fin(j.v, 1) < 2;
   const units = unit(j.profile?.units, 'lb'); // records from before units were tagged are read in the unit that was selected
@@ -159,6 +166,13 @@ export function normalizeState(j) {
     return { date: l.date, id: str(l.id), name: str(l.name) || 'Duty', xp: nn(l.xp), every: ev, key: str(l.key) || `chore:${ev === 'week' ? weekStart(l.date) : l.date}:${l.id}` };
   });
 
+  const sinceId = ids();
+  const since = j.since == null ? d.since : keep(j.since, (c) => {
+    const o = { id: sinceId(c.id), name: str(c.name) || 'Counter', date: isDate(c.date) ? c.date : null };
+    if (c.auto === 'workout') { o.auto = 'workout'; o.date = null; } else if (c.prev === null || isDate(c.prev)) o.prev = c.prev;
+    return o;
+  });
+
   const paid = new Set();
   const xp = keep(j.xp, (x) => {
     const key = rekey.get(x.key) ?? str(x.key);
@@ -178,7 +192,7 @@ export function normalizeState(j) {
     profile: { name: str(j.profile?.name, d.profile.name), units },
     settings: { rest: clamp(Math.round(fin(j.settings?.rest, d.settings.rest)), 0, 3600), sauna: clamp(Math.round(fin(j.settings?.sauna, d.settings.sauna)), 0, 7), plunge: clamp(Math.round(fin(j.settings?.plunge, d.settings.plunge)), 0, 7) },
     targets: { kcal: pos(j.targets?.kcal, d.targets.kcal), protein: pos(j.targets?.protein, d.targets.protein), carbs: Math.round(nn(j.targets?.carbs ?? d.targets.carbs)), fat: Math.round(nn(j.targets?.fat ?? d.targets.fat)) },
-    program, sessions, active, meals, weights, recovery, chores, choreLog,
+    program, sessions, active, meals, weights, recovery, chores, choreLog, since,
     best: {}, prs: [], // rebuilt from the sessions by the reward check
     xp, ach,
   };
