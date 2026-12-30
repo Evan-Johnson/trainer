@@ -19,7 +19,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.11';
+const VERSION = '1.12';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
@@ -55,6 +55,10 @@ const foodDate = () => (ui.foodDate && ui.foodDate < today() ? ui.foodDate : tod
 const sinceDate = (c) => (c.auto === 'workout' ? finished(S).reduce((m, x) => (x.date > m ? x.date : m), '') || null : c.date);
 const sinceDays = (c) => { const d = sinceDate(c); return d ? Math.max(0, Math.round((new Date(today() + 'T12:00:00') - new Date(d + 'T12:00:00')) / 864e5)) : null; };
 const sinceNum = (c) => { const n = sinceDays(c); return `<b>${n == null ? '–' : fmt(n)}</b><span>${n == null ? 'not yet' : n === 1 ? 'day' : 'days'}</span>`; };
+// A counter's colour: a good one starts green and drifts through yellow to red as the days pile up; a bad one runs the other way.
+const SINCE_SPAN = { good: 14, bad: 30 }, SLIP_XP = 20; // days for the full colour change; XP lost when a bad counter is reset
+const sinceHue = (c) => { const n = sinceDays(c); if (n == null) return ''; const t = Math.min(1, n / SINCE_SPAN[c.kind === 'bad' ? 'bad' : 'good']); return ` hue" style="--h:${Math.round(120 * (c.kind === 'bad' ? t : 1 - t))}`; };
+const SLIPS = ['Day zero. Every long streak starts here.', 'One slip is not the whole story. Back at it.', 'Counter reset. You have beaten this before: go again.', 'Noted, soldier. Tomorrow is day one.', 'A setback, not a defeat. Start the count again.'];
 const canUndo = (c) => c.date === today() && 'prev' in c;
 const typing = () => !!document.activeElement?.matches?.('input, textarea, select');
 
@@ -84,12 +88,12 @@ function lastEntry(name, notId, dayId) {
   return any;
 }
 
-function toast(msg, cls = '') {
+function toast(msg, cls = '', ms = 3200) {
   const el = document.createElement('div');
   el.className = 'toast ' + cls;
   el.textContent = msg;
   $('#toasts').append(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), ms);
 }
 
 // ---------- saving ----------
@@ -222,7 +226,7 @@ function vHome() {
       <div class="streak" title="Day streak">${ic('flame')} <b>${st}</b></div></div>
     <div class="lvl"><div class="lvl-badge">${li.lvl}</div><div class="grow">
       <div class="row between"><b>${esc(li.title)}</b><span class="muted small">${fmt(li.cur)} / ${fmt(li.need)} XP</span></div>
-      ${bar(li.cur, li.need, 'xpbar')}<div class="muted small">+${fmt(xpOn(S, today()))} XP today${li.next ? ` · ${esc(li.next.title)} at level ${li.next.lvl}` : ''}</div></div></div>
+      ${bar(li.cur, li.need, 'xpbar')}<div class="muted small">${xpOn(S, today()) < 0 ? '−' : '+'}${fmt(Math.abs(xpOn(S, today())))} XP today${li.next ? ` · ${esc(li.next.title)} at level ${li.next.lvl}` : ''}</div></div></div>
   </header>
   ${S.sample ? `<div class="note">You're looking at a sample program. Load your real one in <a href="#" data-a="tab" data-t="settings">Settings → Import from Claude</a>.</div>` : ''}
   <section class="card">
@@ -247,7 +251,7 @@ function vHome() {
     return `<section class="card" data-a="tab" data-t="duties" tabindex="0" role="link" aria-label="House duties, open duties"><div class="row between"><h2>House duties</h2><span class="muted small">${dc.length ? `${n} / ${dc.length} today` : ''}${dc.length && wk.length ? ' · ' : ''}${wk.length ? `${wn} / ${wk.length} this week` : ''}</span></div>
     ${dc.length ? bar(n, dc.length) : bar(wn, wk.length)}<div class="muted small">${choresClear(S) ? 'Inspection passed for today.' : 'Tap to tick off chores for XP.'}</div></section>`; })() : ''}
   ${S.since.length ? `<section class="card" data-a="tab" data-t="duties" tabindex="0" role="link" aria-label="Days since, open duties"><h2>Days since</h2>
-    <div class="since-grid">${S.since.map((c) => `<div>${sinceNum(c)}<i>${esc(c.name)}</i></div>`).join('')}</div></section>` : ''}
+    <div class="since-grid">${S.since.map((c) => `<div class="s-t${sinceHue(c)}">${sinceNum(c)}<i>${esc(c.name)}</i></div>`).join('')}</div></section>` : ''}
   <section class="card"><h2>Daily orders</h2>${questList(dailyQuests(S))}<div class="muted small">Finish all three for a +50 XP bonus.</div></section>
   <section class="card"><h2>Weekly missions</h2>${questList(weeklyChallenges(S), true)}</section>`;
 }
@@ -332,10 +336,10 @@ function vDuties() {
   <section class="card"><div class="row between"><h2>Weekly</h2><span class="muted small">once each, resets Monday</span></div>
     ${wk.length ? choreRows(wk) : '<p class="muted">No weekly duties yet.</p>'}</section>
   <div class="pad"><button class="btn ghost" data-a="addchore">+ Add duty</button></div>
-  <section class="card"><div class="row between"><h2>Days since</h2><span class="muted small">tap Reset when you do it</span></div>
+  <section class="card"><div class="row between"><h2>Days since</h2><span class="muted small">tap Reset when it happens</span></div>
     ${S.since.length ? S.since.map((c) => { const d = sinceDate(c);
-      return `<div class="since"><div class="s-n">${sinceNum(c)}</div>
-      <div class="grow"><div class="ch-t">${esc(c.name)}</div><div class="muted small">${c.auto ? 'Resets when you finish a workout' : d ? `Last: ${prettyDate(d)}` : 'Not done yet'}</div></div>
+      return `<div class="since"><div class="s-n${sinceHue(c)}">${sinceNum(c)}</div>
+      <div class="grow"><div class="ch-t">${esc(c.name)}</div><div class="muted small">${c.auto ? 'Resets when you finish a workout' : `${d ? `Last: ${prettyDate(d)}` : c.kind === 'bad' ? 'Clean so far' : 'Not done yet'}${c.kind === 'bad' ? ` · reset costs ${SLIP_XP} XP` : ''}`}</div></div>
       ${c.auto ? '<span class="muted small">auto</span>' : `<button class="btn small ${canUndo(c) ? 'ghost' : ''}" data-a="sinceReset" data-id="${esc(c.id)}" aria-label="${canUndo(c) ? 'Undo reset of' : 'Reset'} ${esc(c.name)}">${canUndo(c) ? 'Undo' : 'Reset'}</button>`}
       <button class="btn ghost small s-ed" data-a="editSince" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.name)}">${ic('pencil')}</button></div>`; }).join('') : '<p class="muted">No counters yet.</p>'}
     <button class="btn ghost small s-add" data-a="addSince">+ Add counter</button></section>
@@ -476,7 +480,9 @@ function vSheet() {
     const c = sh.c;
     body = `<h2>${c.id ? 'Edit counter' : 'New counter'}</h2><label class="field"><span>Days since…</span><input type="text" id="snName" value="${esc(c.name)}" placeholder="e.g. Call mom"></label>
       <label class="field"><span>Resets</span><select id="snAuto"><option value="">When I tap Reset</option><option value="workout" ${c.auto ? 'selected' : ''}>When I finish a workout</option></select></label>
-      <label class="field" id="snDateF" ${c.auto ? 'hidden' : ''}><span>Last done (leave empty for not yet)</span><input type="date" id="snDate" max="${today()}" value="${c.date || ''}"></label>
+      <div id="snManual" ${c.auto ? 'hidden' : ''}><label class="field"><span>Kind</span><select id="snKind"><option value="">Good · keep the count low</option><option value="bad" ${c.kind === 'bad' ? 'selected' : ''}>Bad · keep the count high, a reset costs ${SLIP_XP} XP</option></select></label>
+        <label class="field"><span>Last time (leave empty for not yet)</span><input type="date" id="snDate" max="${today()}" value="${c.date || ''}"></label></div>
+      <p class="muted small">Good counters go from green to red as the days add up. Bad ones start red and turn green.</p>
       <div class="row gap"><button class="btn primary grow" data-a="saveSince">Save</button>${c.id ? '<button class="btn ghost danger" data-a="rmSince">Delete</button>' : ''}</div>`;
   } else if (sh.type === 'addex') {
     body = `<h2>Add exercise</h2><label class="field"><span>Name</span><input type="text" id="newEx" placeholder="e.g. Face Pull"></label><button class="btn primary" data-a="saveAddex">Add</button>`;
@@ -855,9 +861,12 @@ const A = {
   sinceReset({ id }) {
     const c = S.since.find((x) => x.id === id);
     if (!c || c.auto) return;
-    if (canUndo(c)) { c.date = c.prev; delete c.prev; } // a second tap the same day takes the reset back
-    else { c.prev = c.date; c.date = today(); navigator.vibrate?.(30); }
+    const key = `slip:${today()}:${c.id}`;
+    if (canUndo(c)) { c.date = c.prev; delete c.prev; revoke(S, key); return commit(); } // a second tap the same day takes the reset back, and its penalty
+    c.prev = c.date; c.date = today(); navigator.vibrate?.(30);
+    const lost = c.kind === 'bad' && grant(S, key, -SLIP_XP, `Reset: ${c.name}`, { silent: true });
     commit();
+    if (lost) toast(`−${SLIP_XP} XP · ${SLIPS[Math.floor(Math.random() * SLIPS.length)]}`, 'slip', 6000);
   },
   addSince() { openSheet({ type: 'since', c: { name: '', date: null } }); draw(); $('#snName')?.focus(); },
   editSince({ id }) { const c = S.since.find((x) => x.id === id); if (c) { openSheet({ type: 'since', c: { ...c } }); draw(); } },
@@ -867,7 +876,10 @@ const A = {
     if (v > today()) return toast("The last time can't be in the future");
     const c = { id: old.id || uid(), name, date: /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null };
     if ($('#snAuto').value === 'workout') { c.auto = 'workout'; c.date = null; }
-    else if ('prev' in old && !old.auto && c.date === old.date) c.prev = old.prev; // date untouched: today's reset can still be undone
+    else {
+      if ($('#snKind').value === 'bad') c.kind = 'bad';
+      if ('prev' in old && !old.auto && c.date === old.date) c.prev = old.prev; // date untouched: today's reset can still be undone
+    }
     const i = S.since.findIndex((x) => x.id === c.id);
     if (i >= 0) S.since[i] = c; else S.since.push(c);
     closeSheet(); commit();
@@ -992,7 +1004,7 @@ document.addEventListener('change', (ev) => {
     ui.sheet.file = t.files[0];
     ui.sheet.url = URL.createObjectURL(t.files[0]);
     draw();
-  } else if (t.id === 'snAuto') { $('#snDateF').hidden = t.value === 'workout'; }
+  } else if (t.id === 'snAuto') { $('#snManual').hidden = t.value === 'workout'; }
   else if (t.id === 'chartEx') { ui.chartEx = t.value; draw(); }
   else if (t.dataset.bind && t.dataset.bind !== 'profile.name') setting(t);
   else if (t.id === 'restore' && t.files[0]) {

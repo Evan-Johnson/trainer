@@ -71,6 +71,7 @@ export function defaults() {
     choreLog: [], // {date,id,name,xp,every,key}. every and key are the cadence and XP grant at the time it was ticked.
     // "days since" counters. date is the day it was last reset (null: never). auto: 'workout' follows the last finished
     // workout instead of a button. prev is the date a reset replaced, so a reset made today can be undone.
+    // kind: 'bad' marks a habit to avoid (a long count is good, and a reset costs XP); without it the counter is a good one.
     since: [
       { id: 'mom', name: 'Call mom', date: null },
       { id: 'plant', name: 'Water the plant', date: null },
@@ -170,6 +171,7 @@ export function normalizeState(j) {
   const since = j.since == null ? d.since : keep(j.since, (c) => {
     const o = { id: sinceId(c.id), name: str(c.name) || 'Counter', date: isDate(c.date) ? c.date : null };
     if (c.auto === 'workout') { o.auto = 'workout'; o.date = null; } else if (c.prev === null || isDate(c.prev)) o.prev = c.prev;
+    if (c.kind === 'bad' && !o.auto) o.kind = 'bad';
     return o;
   });
 
