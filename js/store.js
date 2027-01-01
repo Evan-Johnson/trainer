@@ -32,6 +32,7 @@ export const validSet = (x) => !!x.done && x.r > 0 && !(x.w < 0);
 // Every logged weight keeps the unit it was entered in (session.u, weight.u, exercise.u), so switching the
 // display unit never rewrites history. Values are converted when shown or compared.
 const KG = { kg: 1, lb: 0.45359237 };
+export const OZ = 29.5735; // millilitres in a US fluid ounce. Water is stored in ml and shown in oz (with lb) or ml (with kg).
 export const conv = (v, from, to) => (v == null || v === '' || from === to || !KG[from] || !KG[to] ? v : (v * KG[from]) / KG[to]);
 
 const ex = (name, sets, reps, weight) => ({ id: uid(), name, sets, reps, weight, u: 'lb', ts: 0 });
@@ -41,7 +42,7 @@ export function defaults() {
     v: STATE_V,
     sample: true, // true until a real program is imported or edited
     profile: { name: 'Evan', units: 'lb' },
-    settings: { rest: 90, sauna: 3, plunge: 3 }, // sauna/plunge: weekly goal in days
+    settings: { rest: 90, sauna: 3, plunge: 3, water: 100 * OZ }, // sauna/plunge: weekly goal in days. water: daily goal in ml (0: no goal)
     targets: { kcal: 2400, protein: 180, carbs: 240, fat: 75 },
     program: {
       name: 'Sample Upper / Lower',
@@ -58,6 +59,9 @@ export function defaults() {
     meals: [], // {id,date,ts,name,kcal,p,c,f,src,meal}. meal groups the items saved together from one photo.
     weights: [], // {date,w,u}
     recovery: [], // {id,date,type:'sauna'|'plunge',min}
+    water: [], // {id,date,ts,ml}
+    // New Year's resolutions. goal is how many times (1: a one-off), n how many so far, done the day the goal was reached.
+    resolutions: [], // {id,year,name,goal,n,done}
     chores: [ // house duties. every: 'day' or 'week' (once per week)
       { id: 'bed', name: 'Make the bed', xp: 10, every: 'day' },
       { id: 'dishes', name: 'Do the dishes', xp: 20, every: 'day' },
@@ -105,7 +109,7 @@ export function normalizeState(j) {
   if (fin(j.v, 1) > STATE_V) bad('That backup was made by a newer version of Trainer. Update the app first.');
   if (!isObj(j.program) || !Array.isArray(j.program.days)) bad('That backup has no training program in it.');
   if (!Array.isArray(j.sessions)) bad('That backup has no workout history in it.');
-  for (const k of ['meals', 'weights', 'recovery', 'chores', 'choreLog', 'since', 'xp']) if (j[k] != null && !Array.isArray(j[k])) bad(`The "${k}" part of that backup is damaged.`);
+  for (const k of ['meals', 'weights', 'recovery', 'water', 'resolutions', 'chores', 'choreLog', 'since', 'xp']) if (j[k] != null && !Array.isArray(j[k])) bad(`The "${k}" part of that backup is damaged.`);
 
   const d = defaults(), old = fin(j.v, 1) < 2;
   const units = unit(j.profile?.units, 'lb'); // records from before units were tagged are read in the unit that was selected
@@ -159,6 +163,18 @@ export function normalizeState(j) {
   const recId = ids();
   const recovery = keep(j.recovery, (r) => (isDate(r.date) && (r.type === 'sauna' || r.type === 'plunge') ? { id: recId(r.id), date: r.date, type: r.type, min: nn(r.min) } : null));
 
+  const watId = ids();
+  const water = keep(j.water, (w) => (isDate(w.date) && fin(w.ml) > 0 ? { id: watId(w.id), date: w.date, ts: nn(w.ts), ml: Math.min(fin(w.ml), 20000) } : null));
+
+  const resId = ids();
+  const resolutions = keep(j.resolutions, (r) => {
+    const year = Math.round(fin(r.year)), goal = clamp(Math.round(fin(r.goal, 1)) || 1, 1, 100000), n = clamp(Math.round(nn(r.n)), 0, 1000000);
+    if (year < 2000 || year > 2200) return null;
+    const o = { id: resId(r.id), year, name: str(r.name) || 'Resolution', goal, n };
+    if (n >= goal && isDate(r.done)) o.done = r.done;
+    return o;
+  });
+
   const choreId = ids(), every = (v, dflt) => (v === 'week' || v === 'day' ? v : dflt);
   const chores = j.chores == null ? d.chores : keep(j.chores, (c) => ({ id: choreId(c.id), name: str(c.name) || 'Duty', xp: clamp(Math.round(fin(c.xp, 10)), 1, 100), every: every(c.every, 'day') }));
   const choreLog = keep(j.choreLog, (l) => {
@@ -192,9 +208,9 @@ export function normalizeState(j) {
     v: STATE_V,
     sample: !!j.sample,
     profile: { name: str(j.profile?.name, d.profile.name), units },
-    settings: { rest: clamp(Math.round(fin(j.settings?.rest, d.settings.rest)), 0, 3600), sauna: clamp(Math.round(fin(j.settings?.sauna, d.settings.sauna)), 0, 7), plunge: clamp(Math.round(fin(j.settings?.plunge, d.settings.plunge)), 0, 7) },
+    settings: { rest: clamp(Math.round(fin(j.settings?.rest, d.settings.rest)), 0, 3600), sauna: clamp(Math.round(fin(j.settings?.sauna, d.settings.sauna)), 0, 7), plunge: clamp(Math.round(fin(j.settings?.plunge, d.settings.plunge)), 0, 7), water: clamp(fin(j.settings?.water, d.settings.water), 0, 20000) },
     targets: { kcal: pos(j.targets?.kcal, d.targets.kcal), protein: pos(j.targets?.protein, d.targets.protein), carbs: Math.round(nn(j.targets?.carbs ?? d.targets.carbs)), fat: Math.round(nn(j.targets?.fat ?? d.targets.fat)) },
-    program, sessions, active, meals, weights, recovery, chores, choreLog, since,
+    program, sessions, active, meals, weights, recovery, water, resolutions, chores, choreLog, since,
     best: {}, prs: [], // rebuilt from the sessions by the reward check
     xp, ach,
   };

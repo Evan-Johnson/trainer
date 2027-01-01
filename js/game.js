@@ -139,6 +139,21 @@ export const choresClear = (s, d = today()) => {
   return n > 0 && choresDoneOn(s, d) === n;
 };
 
+// ---- water ----
+export const waterOn = (s, d) => s.water.reduce((a, w) => (w.date === d ? a + w.ml : a), 0);
+// The goal is met within a millilitre, so ounces that were converted and added up still land on it.
+export const waterHit = (s, d) => s.settings.water > 0 && waterOn(s, d) >= s.settings.water - 1;
+export const settleWater = (s, d = today()) => (waterHit(s, d) ? grant(s, `water:${d}`, 20, 'Water goal reached', { date: d }) : revoke(s, `water:${d}`));
+
+// ---- resolutions ----
+export const resKept = (r) => r.n >= r.goal;
+// XP for a resolution exists exactly while it is kept: undoing the count or deleting it takes the XP back.
+function settleResolutions(s) {
+  const kept = new Map(s.resolutions.filter(resKept).map((r) => [`res:${r.id}`, r]));
+  revoke(s, (k) => k.startsWith('res:') && !kept.has(k));
+  for (const [k, r] of kept) grant(s, k, 100, `Resolution kept: ${r.name}`, { kind: 'res', name: r.name });
+}
+
 // ---- daily quests ----
 const hitProtein = (s, d) => s.targets.protein > 0 && mealsOn(s, d).length > 0 && totals(s, d).p >= s.targets.protein;
 const QUESTS = {
@@ -219,6 +234,8 @@ export function evaluate(s) {
   for (const q of qs) settle(q.cur >= q.goal, q.key, q.xp, `Order: ${q.t}`);
   settle(qs.every((q) => hasKey(s, q.key)), `qall:${d}`, 50, 'All daily orders complete');
   settle(choresClear(s, d), `chall:${d}`, 30, 'Inspection passed: all daily duties done');
+  settleWater(s, d);
+  settleResolutions(s);
   for (const c of weeklyChallenges(s)) settle(c.cur >= c.goal, c.key, c.xp, `Mission: ${c.t}`);
   for (const a of ACHIEVEMENTS) {
     if (s.ach[a.id] && dstr(new Date(s.ach[a.id])) !== d) continue; // earned on an earlier day: permanent

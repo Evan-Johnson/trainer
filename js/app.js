@@ -1,5 +1,5 @@
-import { load, save, changedElsewhere, foreignWrite, stash, stashed, dropStash, normalizeState, defaults, uid, today, addDays, prettyDate, normalizeProgram, extractJson, parseFood, exKey, conv, validSet, MAX_SETS } from './store.js';
-import { levelInfo, totalXp, xpOn, grant, revoke, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreEntry, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume, leveled } from './game.js';
+import { load, save, changedElsewhere, foreignWrite, stash, stashed, dropStash, normalizeState, defaults, uid, today, addDays, prettyDate, normalizeProgram, extractJson, parseFood, exKey, conv, validSet, MAX_SETS, OZ } from './store.js';
+import { levelInfo, totalXp, xpOn, grant, revoke, takePending, evaluate, dailyQuests, weeklyChallenges, ACHIEVEMENTS, RANKS, recDays, weekDays, choreDone, choreEntry, choreKey, dailyChores, weeklyChores, choresDoneOn, choresClear, streak, totals, mealsOn, finished, doneSets, volume, leveled, waterOn, settleWater, resKept } from './game.js';
 
 const boot = load();
 let S = boot.state;
@@ -19,7 +19,7 @@ const $ = (q, r = document) => r.querySelector(q);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Math.round(n).toLocaleString();
 const U = () => S.profile.units;
-const VERSION = '1.12';
+const VERSION = '1.13';
 
 const FOOD_PROMPT = 'Estimate the calories and macros for the food in this photo. Reply with ONLY a JSON code block and no other text, in exactly this shape: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food. All numbers are whole numbers; p, c and f are grams of protein, carbs and fat. If a portion size is unclear, make your best estimate.';
 const PROJECT_RULE = 'Standing rule for food photos: whenever I send a photo of food or a menu item with no other question, estimate its calories and macros and reply with ONLY a JSON code block in exactly this shape, so I can paste it into my tracker app: {"items":[{"name":"Grilled chicken breast (6 oz)","kcal":280,"p":52,"c":0,"f":6}]} Use one item per distinct food, whole numbers, with p, c and f in grams.';
@@ -29,7 +29,7 @@ const shortBy = (e, x) => { const low = +(/×\s*(\d+)/.exec(e.target || '')?.[1]
 const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', pencil: '<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
   star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>', diamond: '<path d="M12 3l9 9-9 9-9-9z"/>',
-  up: '<path d="M17 11l-5-5-5 5M17 18l-5-5-5 5"/>',
+  up: '<path d="M17 11l-5-5-5 5M17 18l-5-5-5 5"/>', drop: '<path d="M12 2.7s6 6.3 6 11.3a6 6 0 0 1-12 0c0-5 6-11.3 6-11.3z"/>',
   flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>',
@@ -60,6 +60,16 @@ const SINCE_SPAN = { good: 14, bad: 30 }, SLIP_XP = 20; // days for the full col
 const sinceHue = (c) => { const n = sinceDays(c); if (n == null) return ''; const t = Math.min(1, n / SINCE_SPAN[c.kind === 'bad' ? 'bad' : 'good']); return ` hue" style="--h:${Math.round(120 * (c.kind === 'bad' ? t : 1 - t))}`; };
 const SLIPS = ['Day zero. Every long streak starts here.', 'One slip is not the whole story. Back at it.', 'Counter reset. You have beaten this before: go again.', 'Noted, soldier. Tomorrow is day one.', 'A setback, not a defeat. Start the count again.'];
 const canUndo = (c) => c.date === today() && 'prev' in c;
+// Water: kept in ml, shown and entered in oz (with lb) or ml (with kg).
+const WU = () => (U() === 'kg' ? 'ml' : 'oz');
+const toMl = (v) => (WU() === 'oz' ? v * OZ : v);
+const wnum = (ml) => Math.round(WU() === 'oz' ? ml / OZ : ml);
+const WQUICK = { oz: [8, 16, 24], ml: [250, 500, 750] };
+// Resolutions: whole days from today to a date, and the year a new one belongs to (in December, the coming year).
+const daysTo = (d) => Math.round((new Date(d + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
+const thisYear = () => +today().slice(0, 4);
+const resYear = () => thisYear() + (today().slice(5, 7) === '12' ? 1 : 0);
+const yearNote = (y) => { const n = daysTo(`${y}-01-01`); return n > 0 ? (n === 1 ? 'Starts tomorrow' : `Starts in ${n} days`) : y < thisYear() ? 'Year closed' : `${daysTo(`${y}-12-31`)} days left`; };
 const typing = () => !!document.activeElement?.matches?.('input, textarea, select');
 
 // A weight as shown in another unit (one decimal), and as pre-filled into a set (nearest half).
@@ -142,7 +152,7 @@ function commit(render = true) {
   evaluate(S);
   persist();
   let pr = false;
-  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; if (g.kind === 'lvl') liftUp(g.name, g.amt); }
+  for (const g of takePending()) { toast(`+${g.amt} XP  ${g.why}`, 'xp'); pr ||= g.kind === 'pr'; if (g.kind === 'lvl') liftUp(g.name, g.amt); if (g.kind === 'res') fete({ label: 'Resolution kept', mark: ic('star'), title: g.name, chip: `+${g.amt} XP` }); }
   if (pr) navigator.vibrate?.([60, 40, 60]);
   const li = levelInfo(totalXp(S)); // compared with the last committed level, so XP granted before this call counts too
   if (li.lvl > ui.li.lvl) levelUp(li, li.rank > ui.li.rank);
@@ -244,6 +254,7 @@ function vHome() {
       <div><span class="small muted">Fat</span>${bar(t.f, tg.fat, 'f')}<span class="small">${fmt(t.f)} / ${tg.fat}g</span></div>
     </div>
   </section>
+  ${waterCard(today())}
   <section class="card"><div class="row between"><h2>Recovery</h2><span class="muted small">days this week</span></div>
     <div class="grid2">${Object.entries(REC).map(([k, r]) => { const t = recToday(k), goal = Math.round(+S.settings[k]) || 0, n = recDays(S, k, weekDays());
       return `<button class="btn rec ${t ? 'primary' : 'ghost'}" data-a="rec" data-k="${k}"><span>${ic(r.icon)} ${r.label}</span><span class="small">${n}${goal ? ' / ' + goal : ''} · ${t ? `${t.min} min today` : 'tap to log'}</span></button>`; }).join('')}</div></section>
@@ -252,6 +263,9 @@ function vHome() {
     ${dc.length ? bar(n, dc.length) : bar(wn, wk.length)}<div class="muted small">${choresClear(S) ? 'Inspection passed for today.' : 'Tap to tick off chores for XP.'}</div></section>`; })() : ''}
   ${S.since.length ? `<section class="card" data-a="tab" data-t="duties" tabindex="0" role="link" aria-label="Days since, open duties"><h2>Days since</h2>
     <div class="since-grid">${S.since.map((c) => `<div class="s-t${sinceHue(c)}">${sinceNum(c)}<i>${esc(c.name)}</i></div>`).join('')}</div></section>` : ''}
+  ${(() => { const y = [thisYear(), thisYear() + 1].find((v) => S.resolutions.some((r) => r.year === v)) || resYear(), rs = S.resolutions.filter((r) => r.year === y);
+    return `<section class="card" data-a="tab" data-t="progress" tabindex="0" role="link" aria-label="${y} resolutions, open progress"><div class="row between"><h2>${y} resolutions</h2><span class="muted small">${rs.length ? `${rs.filter(resKept).length} / ${rs.length} kept` : ''}</span></div>
+    ${rs.length ? `${bar(rs.reduce((a, r) => a + Math.min(1, r.n / r.goal), 0), rs.length)}<div class="muted small">${yearNote(y)}. Tap to update.</div>` : `<div class="muted small">Tap to set your resolutions for ${y}.</div>`}</section>`; })()}
   <section class="card"><h2>Daily orders</h2>${questList(dailyQuests(S))}<div class="muted small">Finish all three for a +50 XP bonus.</div></section>
   <section class="card"><h2>Weekly missions</h2>${questList(weeklyChallenges(S), true)}</section>`;
 }
@@ -278,6 +292,33 @@ function vSession(ses) {
         ${e.sets.length > 1 ? `<button class="btn ghost small" data-a="rmset" data-e="${ei}">− Set</button>` : ''}</div></section>`;
   }).join('')}
   <div class="row gap pad"><button class="btn ghost" data-a="addex">+ Add exercise</button><button class="btn ghost danger" data-a="discard">Discard workout</button></div>`;
+}
+
+// The water card. On Home it is today's with an undo; on the Food tab it follows the day shown and lists each entry.
+function waterCard(d, full) {
+  const u = WU(), tot = waterOn(S, d), goal = S.settings.water, list = S.water.filter((w) => w.date === d);
+  const at = (w) => (w.ts ? new Date(w.ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '');
+  return `<section class="card"><div class="row between"><h2>${ic('drop')} Water</h2><span class="muted small">${fmt(wnum(tot))}${goal ? ` / ${fmt(wnum(goal))}` : ''} ${u}${goal && tot >= goal - 1 ? ' · goal reached' : ''}</span></div>
+    ${goal ? bar(tot, goal, 'water') : ''}
+    <div class="row gap wbtns">${WQUICK[u].map((a) => `<button class="btn small grow" data-a="water" data-ml="${toMl(a)}" data-d="${d}">+${a} ${u}</button>`).join('')}<button class="btn ghost small" data-a="waterOther" data-d="${d}">Other</button></div>
+    ${full ? list.map((w) => `<div class="hist"><div><b>${fmt(wnum(w.ml))} ${u}</b> <span class="muted small">${at(w)}</span></div>
+      <button class="btn ghost small" data-a="delWater" data-id="${esc(w.id)}" aria-label="Delete ${wnum(w.ml)} ${u} of water">${ic('x')}</button></div>`).join('')
+      : list.length ? `<div class="row between wlast"><span class="muted small">Last: ${fmt(wnum(list.at(-1).ml))} ${u}${at(list.at(-1)) ? ' at ' + at(list.at(-1)) : ''}</span><button class="btn ghost small" data-a="delWater" data-id="${esc(list.at(-1).id)}">Undo</button></div>` : ''}</section>`;
+}
+
+function resRows(list) {
+  return list.map((r) => { const done = resKept(r), many = r.goal > 1;
+    return `<div class="res ${done ? 'done' : ''}"><button class="tick" data-a="resTick" data-id="${esc(r.id)}" aria-label="${many ? (done ? `Edit ${esc(r.name)}` : `Add one to ${esc(r.name)}`) : `Mark ${esc(r.name)} kept`}" ${many ? '' : `aria-pressed="${done}"`}>${done || !many ? ic('check') : '+1'}</button>
+      <div class="grow"><div class="ch-t">${esc(r.name)}</div>${many ? bar(r.n, r.goal) : ''}<div class="muted small">${many ? `${fmt(r.n)} / ${fmt(r.goal)}${done ? ' · ' : ''}` : ''}${done ? `Kept${r.done ? ' · ' + prettyDate(r.done) : ''}` : many ? '' : 'Not yet'}</div></div>
+      <button class="btn ghost small" data-a="editRes" data-id="${esc(r.id)}" aria-label="Edit ${esc(r.name)}">${ic('pencil')}</button></div>`; }).join('');
+}
+// One card per year: this year and later first, then the years already closed.
+function resCards() {
+  const ty = thisYear(), ys = [...new Set([resYear(), ...S.resolutions.map((r) => r.year)])];
+  return [...ys.filter((y) => y >= ty).sort((a, b) => a - b), ...ys.filter((y) => y < ty).sort((a, b) => b - a)].map((y) => { const rs = S.resolutions.filter((r) => r.year === y);
+    return `<section class="card"><div class="row between"><h2>${y} resolutions</h2><span class="muted small">${rs.length ? `${rs.filter(resKept).length} / ${rs.length} kept · ` : ''}${yearNote(y)}</span></div>
+      ${rs.length ? resRows(rs) : '<p class="muted">None yet. Each one you keep earns 100 XP.</p>'}
+      ${y >= ty ? `<button class="btn ghost small s-add" data-a="addRes" data-y="${y}">+ Add resolution</button>` : ''}</section>`; }).join('');
 }
 
 function vTrain() {
@@ -312,6 +353,7 @@ function vFood() {
       <div><span class="small muted">Fat</span>${bar(t.f, tg.fat, 'f')}<span class="small">${fmt(t.f)} / ${tg.fat}g</span></div>
     </div>
   </section>
+  ${waterCard(d, true)}
   <div class="row gap pad"><button class="btn primary grow" data-a="snap">${ic('camera')} Photo with Claude</button><button class="btn ghost" data-a="manual">+ Manual</button></div>
   ${recent.length ? `<div class="chips pad">${recent.map((m) => `<button class="chip" data-a="again" data-id="${esc(m.id)}">+ ${esc(m.name)}</button>`).join('')}</div>` : ''}
   <section class="card"><h2>Logged</h2>${meals.length ? meals.map((m) => `<div class="hist"><div><b>${esc(m.name)}</b>
@@ -368,6 +410,7 @@ function vProgress() {
   <header class="pad"><div class="muted small">Level ${li.lvl} · ${esc(li.title)}</div><h1>Progress</h1></header>
   <section class="card stats"><div><b>${finished(S).length}</b><span>workouts</span></div><div><b>${S.prs.length}</b><span>titans slain</span></div>
     <div><b>${streak(S)}</b><span>day streak</span></div><div><b>${fmt(totalXp(S))}</b><span>total XP</span></div></section>
+  ${resCards()}
   <section class="card"><h2>Ranks</h2><div class="ranks">${RANKS.map(([lv, name], i) => `<div class="rank ${i < li.rank ? 'past' : i === li.rank ? 'now' : ''}"><span class="r-dot">${i <= li.rank ? ic('check') : ''}</span><b>${esc(name)}</b><span class="muted small">Level ${lv}</span></div>`).join('')}</div></section>
   <section class="card"><h2>Bodyweight</h2>
     <div class="row gap"><input id="bw" type="number" inputmode="decimal" step="any" min="0" placeholder="Today's weight (${U()})" aria-label="Today's bodyweight in ${U()}" value="${todayW ? wt(todayW.w, todayW.u) : ''}">
@@ -395,7 +438,7 @@ function vSettings() {
   <section class="card"><h2>Food photos</h2>
     <p class="muted small">Optional: add this rule to your Claude project's instructions so any food photo you send there comes back ready to paste.</p>
     <button class="btn ghost" data-a="copy" data-k="rule">Copy project rule</button></section>
-  <section class="card"><h2>Daily targets</h2><div class="grid2">${f('Calories', 'targets.kcal', tg.kcal)}${f('Protein (g)', 'targets.protein', tg.protein)}${f('Carbs (g)', 'targets.carbs', tg.carbs)}${f('Fat (g)', 'targets.fat', tg.fat)}</div></section>
+  <section class="card"><h2>Daily targets</h2><div class="grid2">${f('Calories', 'targets.kcal', tg.kcal)}${f('Protein (g)', 'targets.protein', tg.protein)}${f('Carbs (g)', 'targets.carbs', tg.carbs)}${f('Fat (g)', 'targets.fat', tg.fat)}${f(`Water (${WU()})`, 'settings.water', wnum(S.settings.water))}</div><p class="muted small">Set water to 0 to turn its goal off. Reaching it earns 20 XP.</p></section>
   <section class="card"><h2>Weekly recovery goals</h2><p class="muted small">Days per week, 0 to 7. Set to 0 to turn a goal off.</p><div class="grid2">${f('Sauna days', 'settings.sauna', S.settings.sauna)}${f('Cold plunge days', 'settings.plunge', S.settings.plunge)}</div></section>
   <section class="card"><h2>Profile</h2><div class="grid2">${f('Name', 'profile.name', S.profile.name, 'text')}${f('Rest timer (sec)', 'settings.rest', S.settings.rest)}</div>
     <label class="field"><span>Units</span><select data-bind="profile.units"><option ${U() === 'lb' ? 'selected' : ''}>lb</option><option ${U() === 'kg' ? 'selected' : ''}>kg</option></select></label>
@@ -484,6 +527,17 @@ function vSheet() {
         <label class="field"><span>Last time (leave empty for not yet)</span><input type="date" id="snDate" max="${today()}" value="${c.date || ''}"></label></div>
       <p class="muted small">Good counters go from green to red as the days add up. Bad ones start red and turn green.</p>
       <div class="row gap"><button class="btn primary grow" data-a="saveSince">Save</button>${c.id ? '<button class="btn ghost danger" data-a="rmSince">Delete</button>' : ''}</div>`;
+  } else if (sh.type === 'water') {
+    body = `<h2>Add water</h2>${logTo(sh.date)}<label class="field"><span>Amount (${WU()})</span><input type="number" inputmode="decimal" step="any" min="0" id="wAmt"></label>
+      <button class="btn primary" data-a="saveWater">Add to log</button>`;
+  } else if (sh.type === 'res') {
+    const r = sh.r, ys = [...new Set([thisYear(), thisYear() + 1, r.year])].sort();
+    body = `<h2>${r.id ? 'Edit resolution' : 'New resolution'}</h2><label class="field"><span>This year I will…</span><input type="text" id="rsName" value="${esc(r.name)}" placeholder="e.g. Read 12 books"></label>
+      <div class="grid2"><label class="field"><span>Year</span><select id="rsYear">${ys.map((y) => `<option ${y === r.year ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
+        <label class="field"><span>How many times</span><input type="number" inputmode="numeric" min="1" id="rsGoal" value="${r.goal}"></label></div>
+      ${r.id && r.goal > 1 ? `<label class="field"><span>Done so far</span><input type="number" inputmode="numeric" min="0" id="rsN" value="${r.n}"></label>` : ''}
+      <p class="muted small">Leave it at 1 for a one-off goal you tick when it is done. Set a number, like 12 books, to count up with a +1 button. Keeping a resolution earns 100 XP.</p>
+      <div class="row gap"><button class="btn primary grow" data-a="saveRes">Save</button>${r.id ? '<button class="btn ghost danger" data-a="rmRes">Delete</button>' : ''}</div>`;
   } else if (sh.type === 'addex') {
     body = `<h2>Add exercise</h2><label class="field"><span>Name</span><input type="text" id="newEx" placeholder="e.g. Face Pull"></label><button class="btn primary" data-a="saveAddex">Add</button>`;
   } else if (sh.type === 'summary') {
@@ -634,6 +688,9 @@ function summaryMd() {
   L.push('', '## Personal records', ...S.prs.filter((p) => inRange(p.date)).map((p) => `- ${p.date} ${p.name}: ${wt(p.w, p.u)}x${p.r}`));
   L.push('', '## Bodyweight', ...S.weights.filter((w) => inRange(w.date)).sort(byDate).map((w) => `- ${w.date}: ${wt(w.w, w.u)}`));
   L.push('', '## Sauna and cold plunge', ...S.recovery.filter((r) => inRange(r.date)).sort(byDate).map((r) => `- ${r.date}: ${REC[r.type].label}, ${r.min} min`));
+  L.push('', `## Water by day (${WU()})`);
+  for (let d = from; d <= to; d = addDays(d, 1)) { const w = waterOn(S, d); if (w) L.push(`- ${d}: ${wnum(w)}`); }
+  if (S.resolutions.length) L.push('', '## Resolutions', ...S.resolutions.map((r) => `- ${r.year} ${r.name}: ${r.goal > 1 ? `${r.n} / ${r.goal}` : resKept(r) ? 'kept' : 'not yet'}${r.done ? ` (kept ${r.done})` : ''}`));
   L.push('', '## House duties');
   for (let d = from; d <= to; d = addDays(d, 1)) { const done = S.choreLog.filter((l) => l.date === d); if (done.length) L.push(`- ${d}: ${done.map((l) => l.name).join(', ')}`); }
   if (S.since.length) L.push('', '## Days since', ...S.since.map((c) => { const n = sinceDays(c); return `- ${c.name}: ${n == null ? 'not yet' : `${n} (last ${sinceDate(c)})`}`; }));
@@ -657,7 +714,7 @@ const closeSheet = () => openSheet(null);
 
 // What a backup holds, for the confirmation before it replaces anything.
 function describe(s, dropped) {
-  const dates = [...s.sessions, ...s.meals, ...s.weights, ...s.recovery, ...s.choreLog].map((x) => x.date).sort();
+  const dates = [...s.sessions, ...s.meals, ...s.weights, ...s.recovery, ...s.water, ...s.choreLog].map((x) => x.date).sort();
   return [`${s.sessions.filter((x) => x.end).length} workouts, ${s.meals.length} food entries, ${s.weights.length} weigh-ins`,
     `Program: ${s.program.name} (${s.program.days.length} days)`,
     dates.length ? `Entries from ${dates[0]} to ${dates.at(-1)}` : 'No entries yet',
@@ -682,6 +739,13 @@ function setting(t) {
   const [a, b] = t.dataset.bind.split('.');
   if (t.dataset.bind === 'profile.units') { S.profile.units = t.value === 'kg' ? 'kg' : 'lb'; return commit(); }
   const lim = LIMITS[t.dataset.bind], n = Math.round(parseFloat(t.value));
+  if (t.dataset.bind === 'settings.water') { // entered in the unit shown, kept in ml
+    const max = WU() === 'oz' ? 650 : 20000;
+    if (!Number.isFinite(n) || n < 0 || n > max) { t.value = wnum(S.settings.water); return toast(`Water goal: 0 to ${max} ${WU()}`); }
+    S.settings.water = toMl(n);
+    t.value = n;
+    return commit(false);
+  }
   if (!lim) return;
   if (!Number.isFinite(n) || n < lim[0] || n > lim[1]) { t.value = S[a][b]; return toast(lim[2]); }
   S[a][b] = n;
@@ -817,6 +881,56 @@ const A = {
   },
   again({ id }) { const m = S.meals.find((x) => x.id === id); if (m) { addMeal(m, 'repeat', foodDate()); commit(); toast(`Added ${m.name}`); } },
   delmeal({ id }) { S.meals = S.meals.filter((x) => x.id !== id); commit(); },
+
+  // water
+  water({ ml, d }) {
+    const v = +ml;
+    if (!(v > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today()) return;
+    S.water.push({ id: uid(), date: d, ts: Date.now(), ml: v });
+    settleWater(S, d); // today is also settled on every commit; an earlier day only here
+    navigator.vibrate?.(30);
+    commit();
+  },
+  waterOther({ d }) { openSheet({ type: 'water', date: d }); draw(); $('#wAmt')?.focus(); },
+  saveWater() {
+    const v = parseFloat($('#wAmt').value), max = WU() === 'oz' ? 170 : 5000;
+    if (!(v > 0) || v > max) return toast(`Enter an amount up to ${max} ${WU()}`);
+    const d = ui.sheet.date;
+    closeSheet(); A.water({ ml: toMl(v), d });
+  },
+  delWater({ id }) {
+    const w = S.water.find((x) => x.id === id);
+    if (!w) return;
+    S.water = S.water.filter((x) => x !== w);
+    settleWater(S, w.date);
+    commit();
+  },
+
+  // resolutions
+  resTick({ id }) {
+    const r = S.resolutions.find((x) => x.id === id);
+    if (!r) return;
+    if (r.goal > 1 && resKept(r)) return A.editRes({ id }); // a finished count is changed in the editor, not by another tap
+    r.n = r.goal > 1 ? r.n + 1 : r.n ? 0 : 1;
+    if (resKept(r)) r.done = today(); else delete r.done;
+    navigator.vibrate?.(30);
+    commit();
+  },
+  addRes({ y }) { openSheet({ type: 'res', r: { name: '', year: +y || resYear(), goal: 1, n: 0 } }); draw(); $('#rsName')?.focus(); },
+  editRes({ id }) { const r = S.resolutions.find((x) => x.id === id); if (r) { openSheet({ type: 'res', r: { ...r } }); draw(); } },
+  saveRes() {
+    const old = ui.sheet.r, name = $('#rsName').value.trim(), goal = Math.round(parseFloat($('#rsGoal').value)), nIn = $('#rsN');
+    if (!name) return toast('Say what the resolution is');
+    if (!(goal >= 1) || goal > 100000) return toast('How many times: 1 or more');
+    const n = nIn ? Math.round(parseFloat(nIn.value)) : goal === 1 || old.goal === 1 ? (resKept(old) ? goal : 0) : old.n; // a ticked one-off stays kept
+    if (!(n >= 0) || n > 1000000) return toast('Done so far: 0 or more');
+    const r = { id: old.id || uid(), year: +$('#rsYear').value || old.year, name, goal, n };
+    if (resKept(r)) r.done = old.done || today();
+    const i = S.resolutions.findIndex((x) => x.id === r.id);
+    if (i >= 0) S.resolutions[i] = r; else S.resolutions.push(r);
+    closeSheet(); commit();
+  },
+  rmRes() { const id = ui.sheet.r.id; S.resolutions = S.resolutions.filter((x) => x.id !== id); closeSheet(); commit(); },
 
   // recovery
   rec({ k }) { openSheet({ type: 'rec', k }); draw(); },
