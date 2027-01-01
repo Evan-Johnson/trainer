@@ -1,5 +1,5 @@
 // XP, levels, quests, weekly challenges and achievements.
-import { today, addDays, weekStart, dstr, exKey, conv, validSet } from './store.js';
+import { today, addDays, weekStart, dstr, exKey, conv, validSet, OZ } from './store.js';
 
 // Rank ladder: [level reached, rank]. Cadet at the bottom, the elite squad near the top.
 export const RANKS = [[1, 'Cadet Recruit'], [3, 'Cadet'], [6, 'Top-Ten Graduate'], [9, 'Garrison Soldier'], [13, 'Scout'], [17, 'Veteran Scout'], [21, 'Team Leader'], [25, 'Squad Leader'], [30, 'Elite Squad'], [40, "Humanity's Strongest"]];
@@ -143,6 +143,9 @@ export const choresClear = (s, d = today()) => {
 export const waterOn = (s, d) => s.water.reduce((a, w) => (w.date === d ? a + w.ml : a), 0);
 // The goal is met within a millilitre, so ounces that were converted and added up still land on it.
 export const waterHit = (s, d) => s.settings.water > 0 && waterOn(s, d) >= s.settings.water - 1;
+// A past day keeps the result it had (its grant), whatever the goal has been changed to since.
+export const waterDay = (s, d) => (d < today() ? hasKey(s, `water:${d}`) : waterHit(s, d));
+const waterDays = (s) => s.xp.filter((x) => x.key.startsWith('water:')).length;
 export const settleWater = (s, d = today()) => (waterHit(s, d) ? grant(s, `water:${d}`, 20, 'Water goal reached', { date: d }) : revoke(s, `water:${d}`));
 
 // ---- resolutions ----
@@ -162,17 +165,19 @@ const QUESTS = {
   meals: { t: 'Log 3 meals', xp: 30, p: (s, d) => [mealCount(mealsOn(s, d)), 3] },
   workout: { t: 'Finish a workout', xp: 50, p: (s, d) => [finished(s).filter((x) => x.date === d).length, 1] },
   sets: { t: 'Log 12 sets', xp: 40, p: (s, d) => [setsOn(s, d), 12] },
+  // Shown in the unit on screen. The count only reaches the goal when the goal is really met, so rounding never finishes it early.
+  water: { t: 'Hit your water goal', xp: 30, unit: (s) => (s.profile.units === 'kg' ? ' ml' : ' oz'), p: (s, d) => { const k = s.profile.units === 'kg' ? 1 : OZ, g = Math.max(1, Math.round(s.settings.water / k)); return [waterHit(s, d) ? g : Math.min(g - 1, Math.round(waterOn(s, d) / k)), g]; } },
   weigh: { t: 'Log your bodyweight', xp: 20, p: (s, d) => [s.weights.some((w) => w.date === d) ? 1 : 0, 1] },
 };
 
 export function dailyQuests(s, d = today()) {
   const n = Number(d.replaceAll('-', ''));
-  const ids = [['protein', 'kcal', 'protein'][n % 3], ['workout', 'sets'][n % 2], ['weigh', 'meals'][Math.floor(n / 2) % 2]];
+  const ids = [['protein', 'kcal', 'protein'][n % 3], ['workout', 'sets'][n % 2], s.settings.water > 0 ? ['weigh', 'water', 'meals'][n % 3] : ['weigh', 'meals'][Math.floor(n / 2) % 2]]; // water joins the rotation while it has a goal
   return ids.map((id) => {
     const q = QUESTS[id];
     const [cur, goal] = q.p(s, d);
     const key = `q:${d}:${id}`;
-    return { id, key, t: q.t, xp: q.xp, cur, goal, unit: q.unit || '', done: hasKey(s, key) || cur >= goal };
+    return { id, key, t: q.t, xp: q.xp, cur, goal, unit: typeof q.unit === 'function' ? q.unit(s) : q.unit || '', done: hasKey(s, key) || cur >= goal };
   });
 }
 
@@ -189,6 +194,7 @@ export function weeklyChallenges(s, ws = weekStart()) {
   const sg = goalDays(s.settings.sauna), pg = goalDays(s.settings.plunge);
   if (sg > 0) defs.push({ id: 'sauna', t: `Sauna on ${sg} day${sg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'sauna', days), goal: sg });
   if (dailyChores(s).length) defs.push({ id: 'ch5', t: 'Clear every daily duty on 5 days', xp: 150, cur: days.filter((d) => choresClear(s, d)).length, goal: 5 });
+  if (s.settings.water > 0) defs.push({ id: 'wa5', t: 'Hit your water goal on 5 days', xp: 150, cur: days.filter((d) => waterDay(s, d)).length, goal: 5 });
   if (pg > 0) defs.push({ id: 'plunge', t: `Cold plunge on ${pg} day${pg > 1 ? 's' : ''}`, xp: 150, cur: recDays(s, 'plunge', days), goal: pg });
   return defs.map((c) => ({ ...c, key: `w:${ws}:${c.id}`, done: hasKey(s, `w:${ws}:${c.id}`) || c.cur >= c.goal }));
 }
@@ -216,6 +222,9 @@ export const ACHIEVEMENTS = [
   { id: 'cp10', icon: 'snow', t: 'Frozen Resolve', d: 'Cold plunge on 10 days', test: (s) => recDays(s, 'plunge') >= 10 },
   { id: 'cp50', icon: 'gem', t: 'Crystal Hardened', d: 'Cold plunge on 50 days', test: (s) => recDays(s, 'plunge') >= 50 },
   { id: 'fi', icon: 'half', t: 'Fire and Ice', d: 'Sauna and cold plunge on the same day', test: (s) => s.recovery.some((a) => a.type === 'sauna' && s.recovery.some((b) => b.type === 'plunge' && b.date === a.date)) },
+  { id: 'wa1', icon: 'drop', t: 'Full Canteen', d: 'Reach your water goal for the first time', test: (s) => waterDays(s) >= 1 },
+  { id: 'wa7', icon: 'drop', t: 'Steady Supply', d: 'Reach your water goal 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!waterDay(s, addDays(today(), -i))) return false; return true; } },
+  { id: 'wa30', icon: '30', t: 'Deep Well', d: 'Reach your water goal on 30 days', test: (s) => waterDays(s) >= 30 },
   { id: 'ch1', icon: 'home', t: 'Barracks Duty', d: 'Complete your first house duty', test: (s) => s.choreLog.length >= 1 },
   { id: 'ch50', icon: 'sparkle', t: 'Spotless', d: 'Complete 50 house duties', test: (s) => s.choreLog.length >= 50 },
   { id: 'ch7', icon: 'medal', t: 'Inspection Ready', d: 'Clear every daily duty 7 days running', test: (s) => { for (let i = 0; i < 7; i++) if (!choresClear(s, addDays(today(), -i))) return false; return true; } },
@@ -230,11 +239,11 @@ export function evaluate(s) {
   const d = today();
   reconcile(s);
   const settle = (ok, key, amt, why) => (ok ? grant(s, key, amt, why) : revoke(s, key));
+  settleWater(s, d); // first, so the mission and badges that count water days see today
   const qs = dailyQuests(s, d);
   for (const q of qs) settle(q.cur >= q.goal, q.key, q.xp, `Order: ${q.t}`);
   settle(qs.every((q) => hasKey(s, q.key)), `qall:${d}`, 50, 'All daily orders complete');
   settle(choresClear(s, d), `chall:${d}`, 30, 'Inspection passed: all daily duties done');
-  settleWater(s, d);
   settleResolutions(s);
   for (const c of weeklyChallenges(s)) settle(c.cur >= c.goal, c.key, c.xp, `Mission: ${c.t}`);
   for (const a of ACHIEVEMENTS) {
